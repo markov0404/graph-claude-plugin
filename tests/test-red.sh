@@ -6,8 +6,9 @@
 # del fix r7 (§7 del contrato): rename de test, borrado de test, DIRECTORIO
 # de tests enteramente nuevo (el caso del hallazgo CRÍTICO), paths con
 # espacios/acentos, naming no-python (`test/x.test.js`), worktree, y
-# determinismo. Fixtures 100% fuera del árbol del repo (mktemp), como exige
-# conventions.md para tests headless.
+# determinismo; más el worktree ENLAZADO con un test staged (caso (s)): la red
+# no toca el index real ni el gitdir del dir que verifica. Fixtures 100% fuera
+# del árbol del repo (mktemp), como exige conventions.md para tests headless.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOL="$ROOT/tools/red.sh"
@@ -562,4 +563,54 @@ E6_COMMIT_LN="${E6_COMMIT_HITS%%:*}"
 [ "$E6_BASE_LN" -gt "$E6_COMMIT_LN" ] \
   || { echo "FAIL (r): en $E6_SH el BASE_COMMIT del efecto #0 se captura en la línea $E6_BASE_LN, ANTES del commit 'intento interrumpido' (línea $E6_COMMIT_LN): ese efecto #0 deja tests/test_greet_e6.py fuera del baseline, red.sh clasifica el oráculo del propio pedido como test nuevo del agente (oraculo_independiente:false) y la retomada cierra con una anomalía espuria"; exit 1; }
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6))"
+# === (s) worktree ENLAZADO con test staged → red.sh no toca el index real ===
+# Hallazgo (tarea e6-baseline-con-oraculo, anomalía #3, 2026-09-13): en un
+# worktree enlazado `.git` es un ARCHIVO puntero (`gitdir: …/worktrees/<n>`)
+# que `cp -r` copia tal cual, así que la copia desechable COMPARTÍA el gitdir
+# (y el index) del worktree original — y el `git checkout <baseline> -- <test>`
+# que restauraba en la copia el test tocado des-stageaba, en el index REAL del
+# usuario, su cambio a ese test. Acá el usuario rompe el assert de
+# tests/test_calc.py y lo deja STAGED; la red debe (1) reportarlo como test
+# tocado, (2) correr la suite con la versión de baseline (suite_verde:true
+# prueba que la restauración ocurrió en la copia) y (3) dejar el dir
+# verificado byte a byte como estaba: `git diff --cached` sigue listando el
+# archivo, `status` no cambia, el working tree no cambia y ningún archivo del
+# gitdir (común ni privado del worktree) cambia.
+echo "— caso (s): worktree enlazado con test staged → red.sh no toca el index real"
+REPO_S="$(new_repo)"
+BASE_S="$(git -C "$REPO_S" rev-parse HEAD)"
+WT_S="$(mktemp -d -p "$SCRATCH_ROOT")"
+rmdir "$WT_S"
+git -C "$REPO_S" worktree add -q --detach "$WT_S" "$BASE_S"
+python3 - "$WT_S/tests/test_calc.py" <<'EOF'
+import sys
+p=sys.argv[1]; s=open(p).read()
+open(p,'w').write(s.replace("self.assertEqual(add(2, 3), 5)", "self.assertEqual(add(2, 3), 6)  # cambio del usuario, STAGED"))
+EOF
+git -C "$WT_S" add tests/test_calc.py
+git -C "$WT_S" diff --cached --name-only | grep -qx 'tests/test_calc.py' \
+  || { echo "FAIL (s): precondición rota: tests/test_calc.py no quedó staged"; exit 1; }
+# Un `git status` previo absorbe el refresco oportunista que git hace por su
+# cuenta sobre entradas "racy" del index (misma marca de tiempo que el archivo):
+# así la instantánea de abajo mide SOLO lo que red.sh haga.
+git -C "$WT_S" status --porcelain -uall >/dev/null
+snapshot_s() {
+  git -C "$WT_S" status --porcelain -uall
+  git -C "$WT_S" diff --cached --name-only
+  sha256sum "$WT_S/tests/test_calc.py" | cut -d' ' -f1
+  (cd "$REPO_S/.git" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+}
+ANTES_S="$(snapshot_s)"
+run_red "$WT_S" "$BASE_S" "$CMD_SUITE" "$BASE_SCOPE"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (s): exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos false
+assert_field suite_verde true
+assert_field scope_respetado true
+assert_field oraculo_independiente true
+git -C "$WT_S" diff --cached --name-only | grep -qx 'tests/test_calc.py' \
+  || { echo "FAIL (s): red.sh des-stageó el cambio del usuario: git diff --cached --name-only ya no lista tests/test_calc.py (status: $(git -C "$WT_S" status --porcelain -uall | tr '\n' ' '))"; exit 1; }
+DESPUES_S="$(snapshot_s)"
+[ "$ANTES_S" = "$DESPUES_S" ] \
+  || { echo "FAIL (s): el worktree verificado o su gitdir NO quedaron byte a byte como antes de red.sh:"; diff <(printf '%s\n' "$ANTES_S") <(printf '%s\n' "$DESPUES_S") || true; exit 1; }
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto)"
