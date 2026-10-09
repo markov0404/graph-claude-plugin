@@ -109,6 +109,21 @@
 # del usuario. El index y el working tree de <dir> quedan byte a byte como
 # estaban, incluidos los cambios staged (`tests/test-red.sh`, caso (s)).
 #
+# Locale y determinismo (tarea red-locale, 2026-10-09): el script FIJA su
+# propio locale (`export LC_ALL=C`, mismo patrón que oraculo-map.sh y
+# exploracion.sh) y nunca hereda LC_ALL/LANG del invocador. Sin eso, `sort -u`
+# y `comm` ordenaban según la colación del invocador y la línea
+# `diag: fuera de scope:` — la evidencia que los task records citan textual —
+# cambiaba de orden (`Zeta.txt alfa.txt ñu.txt` bajo C, `alfa.txt ñu.txt
+# Zeta.txt` bajo en_US.utf8); `grep -E` con `[^/]` y los recortes
+# `[[:space:]]` del scope-file también dependen del locale. Consecuencia
+# deliberada: el cmd-suite corre bajo LC_ALL=C en los dos brazos (actual y
+# control), así que ni `tests_fallidos:` ni los mensajes de git/cp a stderr
+# dependen de quién invoca — dos corridas sobre el mismo árbol son byte a
+# byte iguales (`tests/test-red.sh`, caso (t)). Solo se fija LC_ALL: red.sh
+# no ejecuta python propio (python ≥3.7 activa el modo UTF-8 por sí solo
+# bajo locale C); el efecto sobre otros runners es un límite declarado abajo.
+#
 # Fail-closed REAL: además de los chequeos explícitos de argumentos (dir,
 # baseline, cmd-suite, scope-file), un trap de EXIT captura CUALQUIER
 # terminación del script que no haya emitido ya el JSON (p.ej. un fallo
@@ -137,7 +152,17 @@
 #   - La restauración escribe el contenido del blob: un test que en el
 #     baseline fuera un symlink (modo 120000) se materializa como archivo
 #     regular con el texto del destino, no como enlace.
+#   - El cmd-suite hereda LC_ALL=C: un runner que tome su encoding de
+#     salida del locale y no tenga modo UTF-8 propio (python ≥3.7 sí lo
+#     tiene) puede fallar al imprimir texto no-ASCII. Es el precio de que
+#     el veredicto no dependa del invocador, y afecta igual a los dos
+#     brazos (actual y control), así que `atribuible` sigue siendo justo.
 set -euo pipefail
+
+# Determinismo independiente del invocador: nunca heredamos el locale del
+# caller (ver "Locale y determinismo" arriba). Va ANTES de cualquier sort,
+# comm, grep o expansión con clases de caracteres.
+export LC_ALL=C
 
 gitq() { git -c core.quotepath=false "$@"; }
 

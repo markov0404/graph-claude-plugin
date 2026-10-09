@@ -7,8 +7,11 @@
 # de tests enteramente nuevo (el caso del hallazgo CRÍTICO), paths con
 # espacios/acentos, naming no-python (`test/x.test.js`), worktree, y
 # determinismo; más el worktree ENLAZADO con un test staged (caso (s)): la red
-# no toca el index real ni el gitdir del dir que verifica. Fixtures 100% fuera
-# del árbol del repo (mktemp), como exige conventions.md para tests headless.
+# no toca el index real ni el gitdir del dir que verifica; y el locale del
+# invocador (caso (t)): dos corridas sobre el MISMO árbol, una en C y otra en
+# un UTF-8 que colacione distinto, dan stdout/stderr/rc byte a byte iguales.
+# Fixtures 100% fuera del árbol del repo (mktemp), como exige conventions.md
+# para tests headless.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOL="$ROOT/tools/red.sh"
@@ -72,6 +75,21 @@ run_red() {
   out="$(mktemp -p "$SCRATCH_ROOT")"; err="$(mktemp -p "$SCRATCH_ROOT")"
   set +e
   "$TOOL" "$repo" "$base" "$cmd" "$scope" >"$out" 2>"$err"
+  RED_RC=$?
+  set -e
+  RED_JSON="$(cat "$out")"
+  RED_ERR="$(cat "$err")"
+}
+
+# run_red_locale: como run_red, pero con el locale del INVOCADOR fijado al
+# primer argumento (LC_ALL y LANG) — el caso (t) compara dos invocadores
+# distintos sobre el mismo árbol.
+run_red_locale() {
+  local loc="$1" repo="$2" base="$3" cmd="$4" scope="$5"
+  local out err
+  out="$(mktemp -p "$SCRATCH_ROOT")"; err="$(mktemp -p "$SCRATCH_ROOT")"
+  set +e
+  env LC_ALL="$loc" LANG="$loc" "$TOOL" "$repo" "$base" "$cmd" "$scope" >"$out" 2>"$err"
   RED_RC=$?
   set -e
   RED_JSON="$(cat "$out")"
@@ -613,4 +631,52 @@ DESPUES_S="$(snapshot_s)"
 [ "$ANTES_S" = "$DESPUES_S" ] \
   || { echo "FAIL (s): el worktree verificado o su gitdir NO quedaron byte a byte como antes de red.sh:"; diff <(printf '%s\n' "$ANTES_S") <(printf '%s\n' "$DESPUES_S") || true; exit 1; }
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto)"
+# === (t) locale del invocador: 2 corridas con LC_ALL distintos → byte-idéntico
+# El caso (o) compara dos corridas en el MISMO locale y por eso no ve esto:
+# `sort -u`/`comm` de red.sh heredaban el locale del invocador y la línea
+# `diag: fuera de scope:` — la evidencia que los task records citan textual —
+# cambiaba de orden según quién invocara: con LC_ALL=C `Zeta.txt alfa.txt
+# ñu.txt` (orden de bytes), con en_US.utf8 `alfa.txt ñu.txt Zeta.txt`
+# (colación del idioma). red.sh fija su propio locale, así que stdout, stderr
+# y rc deben ser idénticos entre un invocador en C y uno en UTF-8. El segundo
+# locale se elige entre los UTF-8 de `locale -a` que ORDENEN el trío distinto
+# que C (C.utf8 colaciona por codepoint, igual que C, y no discriminaría): si
+# no hay ninguno, el caso se SALTA con aviso — nunca pasa en vacío.
+echo "— caso (t): locale del invocador (C vs UTF-8 → byte-idéntico)"
+TRIO_T="$(printf 'Zeta.txt\nalfa.txt\nñu.txt')"
+ORDEN_C_T="$(printf '%s\n' "$TRIO_T" | LC_ALL=C sort | tr '\n' ' ')"
+LOCALES_T="$(locale -a 2>/dev/null || true)"
+LOCALE_T=""
+CANDIDATOS_T=""
+while IFS= read -r cand; do
+  [ -n "$cand" ] || continue
+  CANDIDATOS_T="${CANDIDATOS_T}${cand} "
+  if [ "$(printf '%s\n' "$TRIO_T" | LC_ALL="$cand" sort 2>/dev/null | tr '\n' ' ')" != "$ORDEN_C_T" ]; then
+    LOCALE_T="$cand"
+    break
+  fi
+done < <(printf '%s\n' "$LOCALES_T" | grep -iE '^en_US\.utf-?8$' || true; printf '%s\n' "$LOCALES_T" | grep -iE '\.utf-?8$' | grep -ivE '^en_US\.utf-?8$' || true)
+if [ -z "$LOCALE_T" ]; then
+  echo "— caso (t): SALTADO — ningún locale UTF-8 de \`locale -a\` ordena 'Zeta.txt alfa.txt ñu.txt' distinto que C (candidatos: ${CANDIDATOS_T:-ninguno}); sin un segundo locale no hay con qué comparar"
+else
+  REPO_T="$(new_repo)"
+  BASE_T="$(git -C "$REPO_T" rev-parse HEAD)"
+  echo "fuera de scope" > "$REPO_T/Zeta.txt"
+  echo "fuera de scope" > "$REPO_T/alfa.txt"
+  echo "fuera de scope" > "$REPO_T/ñu.txt"
+  run_red_locale C "$REPO_T" "$BASE_T" "$CMD_SUITE" "$BASE_SCOPE"
+  C_JSON_T="$RED_JSON"; C_ERR_T="$RED_ERR"; C_RC_T="$RED_RC"
+  [ "$C_RC_T" -eq 0 ] || { echo "FAIL (t): exit code $C_RC_T con LC_ALL=C (esperaba 0). stderr: $C_ERR_T"; exit 1; }
+  assert_field scope_respetado false
+  echo "$C_ERR_T" | grep -qF "diag: fuera de scope: Zeta.txt alfa.txt ñu.txt" \
+    || { echo "FAIL (t): con LC_ALL=C el diag no lista los tres paths en orden de bytes. stderr: $C_ERR_T"; exit 1; }
+  run_red_locale "$LOCALE_T" "$REPO_T" "$BASE_T" "$CMD_SUITE" "$BASE_SCOPE"
+  [ "$RED_JSON" = "$C_JSON_T" ] \
+    || { echo "FAIL (t): stdout depende del locale del invocador (C vs $LOCALE_T): '$C_JSON_T' vs '$RED_JSON'"; exit 1; }
+  [ "$RED_ERR" = "$C_ERR_T" ] \
+    || { echo "FAIL (t): stderr depende del locale del invocador (C vs $LOCALE_T): '$C_ERR_T' vs '$RED_ERR'"; exit 1; }
+  [ "$RED_RC" -eq "$C_RC_T" ] \
+    || { echo "FAIL (t): exit code depende del locale del invocador (C vs $LOCALE_T): $C_RC_T vs $RED_RC"; exit 1; }
+fi
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8)"
