@@ -101,6 +101,14 @@
 # como un path de archivo (p.ej. para restaurarlo/borrarlo en la copia
 # desechable) operaría sobre un directorio, no un archivo.
 #
+# Solo lectura sobre el repo verificado (contrato desde 2026-10-09, tarea
+# red-index-leak): todos los git contra <dir> son de lectura (`rev-parse`,
+# `diff`, `status`, `cat-file`, `ls-tree`, `archive`) y NINGUNO corre contra
+# la copia desechable de suite_verde — en un worktree enlazado esa copia
+# compartía el gitdir del original y un `checkout` ahí des-stageaba cambios
+# del usuario. El index y el working tree de <dir> quedan byte a byte como
+# estaban, incluidos los cambios staged (`tests/test-red.sh`, caso (s)).
+#
 # Fail-closed REAL: además de los chequeos explícitos de argumentos (dir,
 # baseline, cmd-suite, scope-file), un trap de EXIT captura CUALQUIER
 # terminación del script que no haya emitido ya el JSON (p.ej. un fallo
@@ -122,6 +130,13 @@
 #     wrapper roto) hace que `suite_verde:true` sea trivialmente un falso
 #     positivo. red.sh confía en que commands.md ya verificó ese comando
 #     (§1 del contrato: la verificación previa del init no se re-corre acá).
+#   - En un worktree enlazado la copia desechable NO es un repo git (el
+#     `.git` puntero se elimina para no compartir el gitdir): un cmd-suite
+#     que necesite ejecutar git en la raíz del proyecto falla ahí — igual
+#     que en el brazo de control, que corre sobre `git archive` sin `.git`.
+#   - La restauración escribe el contenido del blob: un test que en el
+#     baseline fuera un symlink (modo 120000) se materializa como archivo
+#     regular con el texto del destino, no como enlace.
 set -euo pipefail
 
 gitq() { git -c core.quotepath=false "$@"; }
@@ -361,14 +376,48 @@ if [ -n "$NEW_TEST_FILES" ]; then
 fi
 
 # --- suite_verde: copia desechable, tests restaurados al baseline ---------
+# La copia es SOLO un árbol de archivos: ningún comando git corre con
+# `-C "$WORK"`. Causa (anomalía #3 de la tarea e6-baseline-con-oraculo,
+# 2026-09-13; fix red-index-leak, 2026-10-09): en un worktree enlazado `.git`
+# es un ARCHIVO puntero (`gitdir: …/worktrees/<n>`) que `cp -r` copia tal
+# cual, así que la copia COMPARTÍA el gitdir — y el index — del worktree
+# original; el antiguo `git -C "$WORK" checkout <baseline> -- <test>`
+# restauraba el test en la copia pero escribía el index REAL y des-stageaba
+# los cambios del usuario. Por eso: (1) si el `.git` copiado es un puntero se
+# elimina — nada que corra dentro de la copia (ni este script ni el
+# cmd-suite) puede alcanzar el gitdir compartido, y el brazo de control
+# (`git archive | tar`) ya corría sin `.git`, así que ambos brazos quedan
+# consistentes; cuando `.git` es un directorio la copia es un repo aislado y
+# se deja como está; (2) la restauración lee el blob del baseline desde el
+# repo ORIGINAL (`cat-file blob`, lectura pura) y lo escribe como archivo en
+# la copia (creando el directorio si el agente lo borró), con el bit
+# ejecutable que `ls-tree` reporta para ese path en el baseline. Si la
+# restauración falla, fail-closed: la red no puede afirmar `suite_verde`
+# sobre un test que no pudo volver al baseline.
 WORK="$(mktemp -d)"
 TMP_DIRS+=("$WORK")
 cp -r "$DIR"/. "$WORK"/
+if [ -f "$WORK/.git" ]; then
+  rm -f "$WORK/.git"
+fi
+
+restore_from_baseline() {
+  local tp="$1" mode
+  mkdir -p "$(dirname "$WORK/$tp")"
+  gitq -C "$DIR" cat-file blob "${BASELINE_SHA}:${tp}" > "$WORK/$tp" \
+    || fail_closed "no se pudo restaurar '$tp' al baseline en la copia desechable (cat-file blob falló)"
+  mode="$(gitq -C "$DIR" ls-tree "$BASELINE_SHA" -- "$tp" | awk '{ print $1; exit }')"
+  if [ "$mode" = "100755" ]; then
+    chmod +x "$WORK/$tp"
+  else
+    chmod -x "$WORK/$tp"
+  fi
+}
 
 if [ -n "$EXISTING_TESTS_CHANGED" ]; then
   while IFS= read -r tp; do
     [ -z "$tp" ] && continue
-    gitq -C "$WORK" checkout "$BASELINE_SHA" -- "$tp" 2>/dev/null || true
+    restore_from_baseline "$tp"
   done <<< "$EXISTING_TESTS_CHANGED"
 fi
 if [ -n "$NEW_TEST_FILES" ]; then
