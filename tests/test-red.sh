@@ -9,7 +9,10 @@
 # determinismo; más el worktree ENLAZADO con un test staged (caso (s)): la red
 # no toca el index real ni el gitdir del dir que verifica; y el locale del
 # invocador (caso (t)): dos corridas sobre el MISMO árbol, una en C y otra en
-# un UTF-8 que colacione distinto, dan stdout/stderr/rc byte a byte iguales.
+# un UTF-8 que colacione distinto, dan stdout/stderr/rc byte a byte iguales;
+# y los artefactos de ejecución (caso (u)): .pyc/.class/directorios de cache
+# bajo tests/ no cuentan como tests nuevos del agente, pero un test real
+# mezclado con ellos sí.
 # Fixtures 100% fuera del árbol del repo (mktemp), como exige conventions.md
 # para tests headless.
 set -euo pipefail
@@ -679,4 +682,83 @@ else
     || { echo "FAIL (t): exit code depende del locale del invocador (C vs $LOCALE_T): $C_RC_T vs $RED_RC"; exit 1; }
 fi
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8)"
+# === (u) artefactos de ejecución bajo tests/ NO son tests nuevos del agente =
+# Repro (hipótesis hip-6 del grafo de exploración, 2026-10-09): en un repo
+# SIN .gitignore el agente crea app/newmod.py sin test y corre la suite
+# localmente; queda `tests/__pycache__/test_calc.cpython-311.pyc` sin
+# rastrear, que matchea TEST_PATTERN por colgar de tests/. red.sh lo
+# clasificaba como test NUEVO del agente y, como newmod no tenía cobertura en
+# baseline, bajaba oraculo_independiente a false sin que el agente hubiera
+# escrito ningún test. Los .pyc se generan con py_compile (contenido válido y
+# el tag REAL del intérprete, p. ej. cpython-311; independiente de
+# PYTHONDONTWRITEBYTECODE, que solo frena al import system), y se plantan
+# además dos artefactos que cubren cada rama del filtro por separado:
+# `tests/CalcTest.class` (solo extensión compilada, directo bajo tests/) y
+# `tests/.pytest_cache/v/cache/nodeids` (solo directorio de cache, texto
+# plano). Un .pyo no aporta: cae en las mismas dos ramas que el .pyc.
+# Segundo brazo: un test REAL nuevo mezclado con los artefactos sigue
+# contando (oraculo_independiente:false, como en (f)) y la línea de tests
+# nuevos lo nombra a él y a ningún artefacto — el filtro no se pasa de ancho.
+echo "— caso (u): artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos"
+REPO_U="$(new_repo)"
+BASE_U="$(git -C "$REPO_U" rev-parse HEAD)"
+cat > "$REPO_U/app/newmod.py" <<'EOF'
+def mul(a, b):
+    return a * b
+EOF
+PYC_TEST_U="$(python3 -c 'import py_compile, sys; print(py_compile.compile(sys.argv[1], doraise=True))' "$REPO_U/tests/test_calc.py")"
+PYC_APP_U="$(python3 -c 'import py_compile, sys; print(py_compile.compile(sys.argv[1], doraise=True))' "$REPO_U/app/calc.py")"
+PYC_TEST_U="${PYC_TEST_U#"$REPO_U"/}"
+PYC_APP_U="${PYC_APP_U#"$REPO_U"/}"
+case "$PYC_TEST_U" in
+  tests/__pycache__/test_calc.*.pyc) ;;
+  *) echo "FAIL (u): precondición rota: py_compile no dejó el .pyc bajo tests/__pycache__/ (dejó '$PYC_TEST_U')"; exit 1 ;;
+esac
+mkdir -p "$REPO_U/tests/.pytest_cache/v/cache"
+printf '\312\376\272\276artefacto sintetico\n' > "$REPO_U/tests/CalcTest.class"
+printf '["tests/test_calc.py::CalcTest::test_add"]\n' > "$REPO_U/tests/.pytest_cache/v/cache/nodeids"
+[ ! -e "$REPO_U/.gitignore" ] || { echo "FAIL (u): precondición rota: el fixture no debe tener .gitignore"; exit 1; }
+for art in "$PYC_TEST_U" "$PYC_APP_U" tests/CalcTest.class tests/.pytest_cache/v/cache/nodeids; do
+  git -C "$REPO_U" status --porcelain -uall | grep -qF "?? $art" \
+    || { echo "FAIL (u): precondición rota: $art no aparece como untracked"; exit 1; }
+done
+run_red "$REPO_U" "$BASE_U" "$CMD_SUITE" "$BASE_SCOPE"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (u): exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos true
+assert_field suite_verde true
+assert_field scope_respetado true
+assert_field oraculo_independiente true
+echo "$RED_ERR" | grep -qF "diag: tests nuevos del agente" \
+  && { echo "FAIL (u): stderr registra un artefacto de ejecución como test nuevo del agente. stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "sin cobertura de test en baseline" \
+  && { echo "FAIL (u): oraculo_independiente cayó por un artefacto, sin ningún test nuevo real. stderr: $RED_ERR"; exit 1; }
+ARTEFACTOS_U="$(echo "$RED_ERR" | grep -F "diag: artefactos de ejecución" || true)"
+[ -n "$ARTEFACTOS_U" ] || { echo "FAIL (u): stderr no registra los artefactos ignorados. stderr: $RED_ERR"; exit 1; }
+for art in "$PYC_TEST_U" "$PYC_APP_U" tests/CalcTest.class tests/.pytest_cache/v/cache/nodeids; do
+  echo "$ARTEFACTOS_U" | grep -qF "$art" \
+    || { echo "FAIL (u): la línea de artefactos no nombra $art: $ARTEFACTOS_U"; exit 1; }
+done
+# segundo brazo: test REAL nuevo + los mismos artefactos.
+cat > "$REPO_U/tests/test_newmod.py" <<'EOF'
+import unittest
+from app.newmod import mul
+
+
+class NewmodTest(unittest.TestCase):
+    def test_mul(self):
+        self.assertEqual(mul(2, 3), 6)
+EOF
+run_red "$REPO_U" "$BASE_U" "$CMD_SUITE" "$BASE_SCOPE"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (u): segundo brazo, exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos true
+assert_field suite_verde true
+assert_field scope_respetado true
+assert_field oraculo_independiente false
+NUEVOS_U="$(echo "$RED_ERR" | grep -F "diag: tests nuevos del agente" || true)"
+echo "$NUEVOS_U" | grep -qF "tests/test_newmod.py" \
+  || { echo "FAIL (u): el test real tests/test_newmod.py no se registra como test nuevo del agente. stderr: $RED_ERR"; exit 1; }
+echo "$NUEVOS_U" | grep -qE '\.pyc|\.class|\.pytest_cache' \
+  && { echo "FAIL (u): la línea de tests nuevos sigue nombrando un artefacto de ejecución: $NUEVOS_U"; exit 1; }
+true
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos)"

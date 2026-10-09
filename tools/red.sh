@@ -83,6 +83,26 @@
 # Cubre tanto convención Python (`test_calc.py`, `conftest.py`) como JS/TS
 # (`calc.test.js`, `calc.spec.ts` bajo `test/` o `tests/`).
 #
+# ARTEFACTO_PATTERN (tarea red-pyc, 2026-10-09): lo que matchea TEST_PATTERN
+# pero es un artefacto de ejecución NO cuenta como test, ni nuevo ni
+# existente — un path bajo un directorio de cache/instalación
+# (`__pycache__/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.tox/`,
+# `.venv/`, `venv/`, `node_modules/`, a cualquier profundidad) o con
+# extensión compilada/binaria (`.pyc .pyo .so .o .class .jar .wasm`). Caso
+# real: en un repo sin .gitignore, correr la suite in-tree deja
+# `tests/__pycache__/test_calc.cpython-311.pyc` sin rastrear; antes se
+# clasificaba como "test nuevo del agente" y, si el área tocada no tenía
+# cobertura previa, bajaba oraculo_independiente a false sin que el agente
+# hubiera escrito ningún test. Mismo criterio que la poda de
+# oraculo-map.sh, salvo `dist/` y `build/`, que NO se podan acá: un
+# directorio de tests puede llamarse así (`tests/build/test_build.py`) y un
+# filtro demasiado ancho dejaría pasar un test real como si no fuera
+# oráculo nuevo — la dirección peligrosa. TEST_PATTERN no cambia (invariante:
+# verbatim en oraculo-map.sh). Los artefactos se listan en
+# `diag: artefactos de ejecución …` y SIGUEN contando como archivos tocados
+# para scope_respetado, igual que siempre contó `app/__pycache__/*.pyc`: este
+# filtro solo mueve la frontera test/no-test, no la de scope.
+#
 # Heurística de `tests_fallidos`: reconoce salida estilo pytest
 # (`FAILED <nodeid> - ...` / `ERROR <nodeid> - ...`), `unittest` en modo
 # discover (`FAIL: <method> (<nodeid>)` / `ERROR: <method> (<nodeid>)`) y
@@ -157,6 +177,13 @@
 #     tiene) puede fallar al imprimir texto no-ASCII. Es el precio de que
 #     el veredicto no dependa del invocador, y afecta igual a los dos
 #     brazos (actual y control), así que `atribuible` sigue siendo justo.
+#   - Un test real cuya ruta pase por un directorio llamado como uno de
+#     cache/instalación (`venv/`, `node_modules/`, …) o con extensión
+#     compilada (una extensión nativa `.so` bajo tests/) se trata como
+#     artefacto: no cuenta como test nuevo ni se restaura al baseline. Y al
+#     revés, los artefactos siguen sujetos a scope: un scope que no cubra
+#     `tests/__pycache__/` los reporta como `fuera de scope` (límite
+#     declarado; esta tarea solo mueve la frontera test/no-test).
 set -euo pipefail
 
 # Determinismo independiente del invocador: nunca heredamos el locale del
@@ -261,6 +288,11 @@ path_in_scope() {
 # --- clasificación de paths de test ----------------------------------------
 TEST_PATTERN='(^|/)tests?/|(^|/)spec/|(^|/)test_[^/]*($|/)|(^|/)[^/]*_test\.[^/]+$|(^|/)[^/]*\.test\.[^/]+$|(^|/)[^/]*\.spec\.[^/]+$|(^|/)conftest[^/]*$|(^|/)fixtures($|/)'
 
+# --- artefactos de ejecución: nunca cuentan como test (ver encabezado) -----
+# Directorios de cache/instalación (a cualquier profundidad) o extensiones
+# compiladas/binarias. Sin `dist`/`build` a propósito; TEST_PATTERN intacto.
+ARTEFACTO_PATTERN='(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.venv|venv|node_modules)/|\.(pyc|pyo|so|o|class|jar|wasm)$'
+
 # --- archivos tocados vs baseline (diff commiteado + working tree) --------
 # Sigue el estilo de bench/*/check.sh: diff nombrado + status porcelain,
 # excluyendo .graph (bitácora propia del sistema, no cuenta como mutación
@@ -286,9 +318,19 @@ ALL_CHANGED="$(changed_paths)" || fail_closed "no se pudo calcular el diff contr
 
 TESTS_CHANGED=""
 TOUCHED_NONTEST=""
+ARTEFACTOS=""
 if [ -n "$ALL_CHANGED" ]; then
-  TESTS_CHANGED="$(printf '%s\n' "$ALL_CHANGED" | grep -E "$TEST_PATTERN" || true)"
-  TOUCHED_NONTEST="$(printf '%s\n' "$ALL_CHANGED" | grep -vE "$TEST_PATTERN" || true)"
+  ARTEFACTOS="$(printf '%s\n' "$ALL_CHANGED" | grep -E "$ARTEFACTO_PATTERN" || true)"
+  # test = matchea TEST_PATTERN y NO es artefacto; todo lo demás (incluidos
+  # los artefactos que cuelgan de tests/) es no-test. Las dos listas salen de
+  # ALL_CHANGED (ya `sort -u` bajo LC_ALL=C), así que comm recibe entradas
+  # ordenadas con la misma colación.
+  TESTS_CHANGED="$(printf '%s\n' "$ALL_CHANGED" | grep -E "$TEST_PATTERN" | grep -vE "$ARTEFACTO_PATTERN" || true)"
+  TOUCHED_NONTEST="$(comm -23 <(printf '%s\n' "$ALL_CHANGED") <(printf '%s\n' "$TESTS_CHANGED" | sed '/^$/d'))"
+fi
+
+if [ -n "$ARTEFACTOS" ]; then
+  echo "diag: artefactos de ejecución — no cuentan como test, sí como archivos tocados para scope ($(printf '%s' "$ARTEFACTOS" | tr '\n' ' '))" >&2
 fi
 
 # --- separar tests EXISTENTES en baseline de tests NUEVOS del agente ------
@@ -377,7 +419,7 @@ if [ -n "$NEW_TEST_FILES" ]; then
     [ -z "$line" ] && continue
     BASELINE_TEST_FILES="${BASELINE_TEST_FILES}${line}"$'\n'
   done < <(gitq -C "$DIR" ls-tree -r --name-only -z "$BASELINE_SHA" 2>/dev/null || true)
-  BASELINE_TEST_FILES="$(printf '%s' "$BASELINE_TEST_FILES" | sed '/^$/d' | grep -E "$TEST_PATTERN" || true)"
+  BASELINE_TEST_FILES="$(printf '%s' "$BASELINE_TEST_FILES" | sed '/^$/d' | grep -E "$TEST_PATTERN" | grep -vE "$ARTEFACTO_PATTERN" || true)"
 
   BASELINE_TEST_STEMS=""
   if [ -n "$BASELINE_TEST_FILES" ]; then
