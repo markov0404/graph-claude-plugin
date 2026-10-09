@@ -1,5 +1,5 @@
 # Mapa de oráculo · graph-plugin
-> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: red-locale
+> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: red-pyc
 
 | área / comportamiento | checks | fuerza | vigencia | origen |
 |---|---|---|---|---|
@@ -14,7 +14,7 @@
 | exploracion.sh: grafo de exploración | tests/test-exploracion.sh (0 tests) | débil | 93e073a | init 2026-09-08 |
 | hook SessionStart: inyección de INDEX | tests/test-hook.sh (0 tests) | débil | 427c53f | init 2026-09-08 |
 | oraculo-map.sh: scan/verify/fuerza y podas | tests/test-oraculo-map.sh (17 tests) | fuerte | 4f746d3 | init 2026-09-08 |
-| red.sh: veredicto de la ruta pelada (4 flags + atribuible), solo lectura sobre el dir verificado (index y gitdir intactos en worktree enlazado con test staged, caso (s)) y locale fijado (stdout/stderr/rc byte-idénticos entre un invocador en C y uno en UTF-8 que colacione distinto, caso (t)) | tests/test-red.sh (1 tests) | fuerte | 91bd311 | tarea red-locale |
+| red.sh: veredicto de la ruta pelada (4 flags + atribuible), solo lectura sobre el dir verificado (index y gitdir intactos en worktree enlazado con test staged, caso (s)), locale fijado (stdout/stderr/rc byte-idénticos entre un invocador en C y uno en UTF-8 que colacione distinto, caso (t)) y artefactos de ejecución (`.pyc`/`.class`/directorios de cache bajo `tests/`) que no cuentan como tests nuevos del agente mientras un test real mezclado con ellos sí, caso (u) | tests/test-red.sh (1 tests) | fuerte | 4c54be4 | tarea red-pyc |
 | symbol-map.sh: mapa de símbolos | tests/test-symbol-map.sh (0 tests) | débil | 7a74852 | init 2026-09-08 |
 | descripciones públicas del plugin (`plugin.json`, `marketplace.json`, frontmatter de `skills/do/SKILL.md`) | tests/test-manifiestos.sh (0 tests) | débil | c64b785 | tarea descripciones-plugin-sin-capas |
 | prosa que ve un usuario nuevo: Fase 5 de `skills/init/SKILL.md` (línea fija de la constitution, antes de preguntar) y sección Use de `README.md` (`constitution.md` + las dos preguntas de init) | tests/test-init-docs.sh (0 tests) | débil | abef108 | tarea init-explicar-constitution |
@@ -27,3 +27,4 @@
 - que un `/graph:init` REAL muestre la línea fija de la Fase 5 en pantalla antes de preguntar: `tests/test-init-docs.sh` asserta la INSTRUCCIÓN en el prompt (`grep -F` sobre la sección), nunca la CONDUCTA del modelo; observarla exige una sesión headless, que el pedido excluyó por costo. Lo mismo para el README: se verifica el texto, no que el usuario lo lea (tarea init-explicar-constitution)
 - que `tools/red.sh` no escriba en el gitdir del dir verificado con CUALQUIER cmd-suite: el caso (s) de `tests/test-red.sh` lo mide para su suite (sha256 de todo el gitdir antes/después) y el `.git` puntero se elimina de la copia desechable; la propiedad general se verificó por inspección del diff, no con una suite que ejecute git dentro de la copia (tarea red-index-leak)
 - que el caso (t) de `tests/test-red.sh` se SALTE con mensaje claro en una máquina sin locale UTF-8 que colacione distinto que C: esa rama solo se verificó por lectura (esta máquina tiene `en_US.utf8`); y que `tests_fallidos:` y los mensajes gettext de git/cp sean locale-independientes con una suite ROJA: lo cubre el `export LC_ALL=C` global por construcción, sin caso que lo mida (tarea red-locale)
+- que los artefactos de ejecución sigan contando como archivos tocados para `scope_respetado` (un scope que no cubra `tests/__pycache__/` los reporta `fuera de scope`, igual que siempre pasó con `app/__pycache__/`) y que `dist/`/`build/` NO se poden como artefacto (un directorio de tests puede llamarse así): ambos límites declarados en el header de `tools/red.sh`, verificados ad-hoc en un brazo (scope `app/newmod.py` → `scope_respetado:false` listando los tres `.pyc`), sin caso en `tests/test-red.sh` que los mida; tampoco hay caso que plante una por una las ramas `.mypy_cache`/`.ruff_cache`/`.tox`/`.venv`/`venv`/`node_modules` ni `.pyo`/`.so`/`.o`/`.jar`/`.wasm` — cubiertas por construcción del patrón (tarea red-pyc)
