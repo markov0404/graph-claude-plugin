@@ -222,6 +222,14 @@ _(sin nodos todavía)_
 - evidencia-refutacion: 
 - origen: sonda ad-hoc de la tarea red-atribuible-inconcluso (2026-12-06), declarada sin arreglar en el header de red.sh, decisions.md y oraculo.md: cerrarla exige redisenar el brazo de control
 - fecha: 2026-12-06
+### NODO int-13
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-scope-normalizacion (2026-12-06): el scope-file normaliza ./ y rutas absolutas dentro de <dir>; absolutas fuera de <dir> no cubren nada y se reportan
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (y) de tests/test-red.sh: 23 chequeos RED contra red.sh de main -> GREEN; commits 806e502 (test) y c1c14f0 (fix), merge 1e2e99b
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
 <!-- exploracion:nodos:end -->
 
 ## Aristas
@@ -239,6 +247,7 @@ _(sin nodos todavía)_
 - int-11 --sostiene--> hip-3
 - int-12 --sostiene--> hip-5
 - hip-15 --deriva-de--> hip-5
+- int-13 --sostiene--> hip-9
 <!-- exploracion:aristas:end -->
 
 ## Huecos
