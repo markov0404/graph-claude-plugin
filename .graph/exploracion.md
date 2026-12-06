@@ -110,10 +110,117 @@ _(sin nodos todavía)_
 - evidencia-refutacion: Observado en 3 de las 4 autoaplicaciones de 2026-09-13/14: runner-suite-real, descripciones-plugin-sin-capas e init-explicar-constitution entregaban un test nuevo y las tres cerraron con tests_intactos:false registrado como anomalia pendiente. La corrida de runner-suite-real lo documenta: 'el unico test tocado es run-scenarios.sh, que ES el entregable aprobado; el flag no distingue eso de tocar tests para hacer pasar la suite'. Ademas oraculo_independiente:false es redundante cuando el eje B del router ya marco rojo por falta de cobertura.
 - origen: GRAPH aplicandose a si mismo (no lo propuso ningun auditor de los 32 candidatos)
 - fecha: 2026-10-09
+### NODO hip-14
+- tipo: hipótesis
+- estado: vivo
+- texto: red.sh oraculo_independiente: el stem ignora el directorio y basta UN stem comun — falso positivo observado en una corrida real: references/exploracion.md conto como cubierto por tests/test-exploracion.sh (testea otra cosa); ademas tocar un modulo cubierto + uno sin cubrir da true
+- preregistro: lo refutaria: que la heuristica ya compare por directorio o exija cobertura de todos los modulos tocados, o que un caso de test-red.sh ya lo fije
+- evidencia-refutacion: 
+- origen: anomalia #1 de .graph/tasks/2026-12-06-fase6-espejo-regla8.md + huecos declarados por red-stem-generico
+- fecha: 2026-12-06
+### NODO int-1
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-index-leak (2026-10-09): la copia desechable de red.sh ya no queda enlazada al gitdir del worktree
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (s) de tests/test-red.sh RED->GREEN; commits 9685e8e (test) y be7124e (fix), merge b443651
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-2
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-pyc (2026-10-09): artefactos de ejecucion (.pyc/.class/cache) no cuentan como tests nuevos
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (u) de tests/test-red.sh RED->GREEN; commits eaa8178 (test) y 0a9a86d (fix), merge 30b9534
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-3
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-locale (2026-10-09): red.sh exporta LC_ALL=C
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (t) de tests/test-red.sh RED->GREEN; commits 1e3ea88 (test) y 76b79e2 (fix), merge 4d81b31
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-4
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea init-refresh-git (2026-12-06): Fase 6 de init commitea con pathspec -- .graph, el refresh reaplica la decision de decisions.md sin re-preguntar y su mensaje no dice inicial
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: tests/test-init-git.sh: 14 aserciones RED contra init de main (repro: el commit arrastraba src/x.js staged) -> GREEN; commits f3cfd83 (test) y 71827ab (fix), merge 07e0d65
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-5
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea suite-esquema-y-cableado (2026-12-06): tests/test-esquema.sh cruza el esquema en 4 fuentes, E1 exige los 9 archivos de init y run-scenarios corre todos los tests/test-*.sh por glob
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: test-run-scenarios.sh A2/A6 RED contra run-scenarios de main -> GREEN; commits 0841c1f (test) y e0e3c42 (fix), merge 9599c32
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-6
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-stem-generico (2026-12-06): stems __init__ __main__ conftest index mod no cuentan como cobertura de baseline
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (v) de tests/test-red.sh RED contra red.sh de main -> GREEN; commits c83e4af (test) y 2f1132f (fix), merge ee6b33e
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-7
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea exploracion-agregar-sin-perdida (2026-12-06): agregar conserva bytes no UTF-8, modo, dueno, symlink y CRLF, y no deja lockfile junto al grafo
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: casos (ee)-(ii) de tests/test-exploracion.sh RED contra exploracion.sh de main -> GREEN; commits b1cce9f (test) y a700608 (fix), merge a24d71b; este mismo nodo lo escribio el tool arreglado
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-8
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea symbol-map-poda-y-errores (2026-12-06): poda con paridad a oraculo-map y lo ilegible se declara en vez de abortar mudo
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: tests/test-symbol-map.sh RED contra symbol-map de main -> GREEN; commits df24a96 (test) y b0846f6 (fix), merge eacf86c
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-9
+- tipo: intento
+- estado: sostenido
+- texto: espejo aplicado por GRAPH, tarea fase6-espejo-regla8 (2026-12-06): la Fase 6 efecto #1 y references/exploracion.md alineados con la regla dura 8 (en no interactivo cierra con cerrado por bloqueo (pre-aprobado)); la regla dura 8 queda byte-identica
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: tests/test-skill-coherencia.sh RED contra do/SKILL.md de main -> GREEN; commit ae90d92, merge 8b41a71
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-10
+- tipo: intento
+- estado: sostenido
+- texto: observacion en la tanda 2026-12-06: suite-esquema-y-cableado entrego un orquestador de tests y red.sh dio tests_intactos:false (preregistrado); init-refresh-git dio oraculo_independiente:false por escribir su propio test (preregistrado) — el flag sigue sin distinguir test-como-entregable
+- preregistro: lo refutaria: que alguna tarea cuyo entregable es un test cerrara con tests_intactos:true sin desobedecer el gate
+- evidencia-refutacion: records .graph/tasks/2026-12-06-suite-esquema-y-cableado.md y 2026-12-06-init-refresh-git.md (Verificacion final)
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO int-11
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado a mano en la higiene 2026-12-06: la clave test: del INDEX apunta al glob gratis de tests deterministas (la suite paga queda como e2e) y commands.md lista los 4 tests deterministas que faltaban
+- preregistro: lo refutaria: que la suite paga siguiera como unica clave test: o que algun tests/test-*.sh quedara fuera de commands.md
+- evidencia-refutacion: commit de higiene .graph/ 2026-12-06; tests/test-run-scenarios.sh (A5, docs describen la suite vigente) rc=0
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
 <!-- exploracion:nodos:end -->
 
 ## Aristas
 <!-- exploracion:aristas:start -->
+- int-1 --sostiene--> hip-4
+- int-2 --sostiene--> hip-6
+- int-3 --sostiene--> hip-7
+- int-4 --sostiene--> hip-1
+- int-5 --sostiene--> hip-2
+- int-6 --sostiene--> hip-8
+- int-7 --sostiene--> hip-10
+- int-8 --sostiene--> hip-11
+- int-9 --deriva-de--> hip-12
+- int-10 --sostiene--> hip-13
+- int-11 --sostiene--> hip-3
 <!-- exploracion:aristas:end -->
 
 ## Huecos
