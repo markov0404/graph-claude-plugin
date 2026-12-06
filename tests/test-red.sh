@@ -19,7 +19,12 @@
 # formato el parser no reconoce (o un brazo de control que sale rojo sin
 # nodeids, p. ej. porque git archive no trae un runner sin rastrear) deja
 # atribuible en true con un diag de comparación inconclusa, en vez de declarar
-# divergencia sin haber podido comparar.
+# divergencia sin haber podido comparar; y el scope-file (casos (x) e (y)): lo
+# vigente que normalizar no cambia — '.' es todo, `tests-nuevos-registrar` es
+# marcador y no prefijo, barra final, directorio oculto, prefijo por segmentos —
+# y las entradas './' (una o varias) o absolutas dentro de <dir> (también por un
+# symlink) que ahora cubren lo mismo que la relativa, mientras una absoluta
+# fuera de <dir> o la raíz misma no matchean nada y se reportan con su diag.
 # Fixtures 100% fuera del árbol del repo (mktemp), como exige conventions.md
 # para tests headless.
 set -euo pipefail
@@ -965,4 +970,175 @@ echo "$RED_ERR" | grep -qF "hay fallos nuevos" \
   && { echo "FAIL (w): segundo brazo: stderr afirma 'hay fallos nuevos' sin conjunto de la base contra qué comparar ('a' ya fallaba). stderr: $RED_ERR"; exit 1; }
 true
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos, stems genéricos de paquete (__init__) no cuentan como cobertura de baseline, atribuible:false solo con comparación de fallos concluyente — runner con formato no cubierto o control sin nodeids → atribuible:true)"
+# === (x) caracterización del scope-file: lo vigente que normalizar no cambia ==
+# Anti-ejemplos de la tarea red-scope-normalizacion (2026-12-06), GREEN antes y
+# después de normalizar: la línea literal `.` pone todo el repo en scope; la
+# línea `tests-nuevos-registrar` es un marcador y NO un prefijo (un archivo bajo
+# un directorio con ese nombre sigue fuera de scope, salvo que otra entrada lo
+# nombre como path); una barra final se ignora (`app/`); el punto inicial de un
+# directorio oculto (`.oculto`) es parte del nombre, no un prefijo `./`; y el
+# prefijo se compara por segmentos de ruta, no por texto (`app/calc` no cubre
+# `app/calc.py`). Ninguna entrada relativa limpia produce un diag de entrada
+# del scope-file.
+echo "— caso (x): caracterización del scope-file ('.', marcador, barra final, directorio oculto, prefijo por segmentos)"
+REPO_X="$(new_repo)"
+BASE_X="$(git -C "$REPO_X" rev-parse HEAD)"
+cat > "$REPO_X/app/calc.py" <<'EOF'
+def add(a, b):
+    # cambio benigno
+    return a + b
+EOF
+mkdir -p "$REPO_X/.oculto" "$REPO_X/tests-nuevos-registrar"
+echo "conf" > "$REPO_X/.oculto/conf.txt"
+echo "nota" > "$REPO_X/tests-nuevos-registrar/nota.txt"
+echo "dato" > "$REPO_X/secret.txt"
+STATUS_X="$(git -C "$REPO_X" status --porcelain -uall | LC_ALL=C sort | tr '\n' '|')"
+[ "$STATUS_X" = " M app/calc.py|?? .oculto/conf.txt|?? secret.txt|?? tests-nuevos-registrar/nota.txt|" ] \
+  || { echo "FAIL (x): precondición rota: cambios inesperados en el fixture (status: $STATUS_X)"; exit 1; }
+# x1: la línea `.` → todo en scope.
+run_red "$REPO_X" "$BASE_X" "$CMD_SUITE" "$(new_scope .)"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (x): x1 ('.'), exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field scope_respetado true
+echo "$RED_ERR" | grep -qF "fuera de scope" \
+  && { echo "FAIL (x): x1 ('.'): la línea '.' dejó archivos fuera de scope. stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "diag: entrada" \
+  && { echo "FAIL (x): x1 ('.'): diag de entrada del scope-file sobre la línea '.'. stderr: $RED_ERR"; exit 1; }
+# x2: `tests-nuevos-registrar` es marcador, no prefijo.
+run_red "$REPO_X" "$BASE_X" "$CMD_SUITE" "$(new_scope app tests-nuevos-registrar .oculto secret.txt)"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (x): x2 (marcador), exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field scope_respetado false
+echo "$RED_ERR" | grep -qxF "diag: fuera de scope: tests-nuevos-registrar/nota.txt" \
+  || { echo "FAIL (x): x2 (marcador): esperaba exactamente 'diag: fuera de scope: tests-nuevos-registrar/nota.txt' (el marcador no es un prefijo; .oculto, secret.txt y app sí cubren lo suyo). stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "diag: entrada" \
+  && { echo "FAIL (x): x2 (marcador): diag de entrada del scope-file sobre entradas relativas limpias. stderr: $RED_ERR"; exit 1; }
+# x3: barra final ignorada, directorio oculto intacto, un path bajo el
+# directorio del marcador SÍ cubre cuando se lo nombra como path.
+run_red "$REPO_X" "$BASE_X" "$CMD_SUITE" "$(new_scope app/ .oculto secret.txt tests-nuevos-registrar/nota.txt)"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (x): x3 (barra final, oculto), exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field scope_respetado true
+echo "$RED_ERR" | grep -qF "fuera de scope" \
+  && { echo "FAIL (x): x3 (barra final, oculto): archivos fuera de scope. stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "diag: entrada" \
+  && { echo "FAIL (x): x3 (barra final, oculto): diag de entrada del scope-file sobre entradas relativas limpias. stderr: $RED_ERR"; exit 1; }
+# x4: el prefijo se compara por segmentos (`app/calc` no cubre `app/calc.py`).
+run_red "$REPO_X" "$BASE_X" "$CMD_SUITE" "$(new_scope app/calc .oculto secret.txt tests-nuevos-registrar/nota.txt)"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (x): x4 (segmentos), exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field scope_respetado false
+echo "$RED_ERR" | grep -qxF "diag: fuera de scope: app/calc.py" \
+  || { echo "FAIL (x): x4 (segmentos): esperaba exactamente 'diag: fuera de scope: app/calc.py'. stderr: $RED_ERR"; exit 1; }
+
+# === (y) entradas del scope-file normalizadas: './' y rutas absolutas ========
+# Repro (hipótesis del grafo de exploración con id interno
+# red-scope-normalizacion; tarea red-scope-normalizacion, 2026-12-06): red.sh
+# guardaba cada entrada tal cual (solo recortaba bordes y una barra final) y
+# path_in_scope compara contra paths relativos de git, así que con el MISMO
+# cambio sobre app/calc.py el scope './app/calc.py' o '<raíz>/app/calc.py' daba
+# 'diag: fuera de scope: app/calc.py' y scope_respetado:false — violación
+# espuria. Ahora los prefijos './' (uno o varios) se quitan, una ruta absoluta
+# que cae dentro del <dir> verificado (resuelto con `cd` + `pwd -P`, como red.sh
+# resuelve <dir>, también a través de un symlink) se vuelve relativa a la raíz,
+# y normalizar nunca amplía el scope: una absoluta FUERA de <dir> (otro repo con
+# la misma estructura, o una que escapa con '..') no matchea nada y se reporta
+# con su diag; una entrada que designa la raíz misma (`<dir>`, `./`) no equivale
+# a '.'. El brazo 'app/calc.py' es el CONTROL (pasa antes y después). Los brazos
+# acumulan fallos: el RED muestra cada brazo en rojo, no solo el primero.
+echo "— caso (y): entradas del scope-file normalizadas ('./', absolutas dentro/fuera de <dir>, raíz)"
+REPO_Y="$(new_repo)"
+BASE_Y="$(git -C "$REPO_Y" rev-parse HEAD)"
+REPO_Y2="$(new_repo)"
+ENLACE_Y="$SCRATCH_ROOT/enlace-y"
+ln -s "$REPO_Y" "$ENLACE_Y"
+cat > "$REPO_Y/app/calc.py" <<'EOF'
+def add(a, b):
+    # el mismo cambio para todos los brazos
+    return a + b
+EOF
+[ "$(git -C "$REPO_Y" status --porcelain -uall)" = " M app/calc.py" ] \
+  || { echo "FAIL (y): precondición rota: el único cambio debía ser app/calc.py (status: $(git -C "$REPO_Y" status --porcelain -uall | tr '\n' ' '))"; exit 1; }
+[ "$(cd "$ENLACE_Y" && pwd -P)" = "$(cd "$REPO_Y" && pwd -P)" ] \
+  || { echo "FAIL (y): precondición rota: $ENLACE_Y no resuelve a $REPO_Y"; exit 1; }
+[ -f "$REPO_Y2/app/calc.py" ] \
+  || { echo "FAIL (y): precondición rota: el repo ajeno no trae app/calc.py"; exit 1; }
+JSON_DENTRO_Y='{"tests_intactos":true,"suite_verde":true,"scope_respetado":true,"oraculo_independiente":true,"atribuible":true}'
+JSON_FUERA_Y='{"tests_intactos":true,"suite_verde":true,"scope_respetado":false,"oraculo_independiente":true,"atribuible":true}'
+DIAG_FUERA_Y="diag: entrada absoluta del scope-file fuera de <dir>"
+DIAG_RAIZ_Y="diag: entrada del scope-file que designa la raíz de <dir>"
+FALLOS_Y=""
+fallo_y() { FALLOS_Y="${FALLOS_Y}  - $1"$'\n'; }
+# brazo_y <etiqueta> <dir> <json-esperado> <entrada>...: corre red.sh sobre
+# <dir> (baseline BASE_Y) con un scope-file de esas entradas y acumula en
+# FALLOS_Y si rc≠0 o si el JSON no es exactamente el esperado. Deja RED_* para
+# los chequeos de diag que siguen.
+brazo_y() {
+  local etiqueta="$1" dir="$2" esperado="$3" scope
+  shift 3
+  scope="$(new_scope "$@")"
+  run_red "$dir" "$BASE_Y" "$CMD_SUITE" "$scope"
+  if [ "$RED_RC" -ne 0 ]; then
+    fallo_y "$etiqueta: exit $RED_RC (esperaba 0). stderr: $(printf '%s' "$RED_ERR" | tr '\n' ' ')"
+  elif [ "$RED_JSON" != "$esperado" ]; then
+    fallo_y "$etiqueta: esperaba $esperado, salió $RED_JSON. stderr: $(printf '%s' "$RED_ERR" | tr '\n' ' ')"
+  fi
+}
+# con_diag_y <etiqueta> <prefijo> <entrada>: stderr trae una línea que empieza
+# con ese prefijo y termina en ': <entrada>'.
+con_diag_y() {
+  local linea
+  while IFS= read -r linea; do
+    case "$linea" in
+      "$2"*": $3") return 0 ;;
+    esac
+  done <<< "$RED_ERR"
+  fallo_y "$1: stderr no trae una línea '$2 …: $3'. stderr: $(printf '%s' "$RED_ERR" | tr '\n' ' ')"
+}
+# sin_diag_y <etiqueta> <texto>: stderr NO trae ese texto.
+sin_diag_y() {
+  if printf '%s\n' "$RED_ERR" | grep -qF -- "$2"; then
+    fallo_y "$1: stderr no debía traer '$2'. stderr: $(printf '%s' "$RED_ERR" | tr '\n' ' ')"
+  fi
+}
+# brazos dentro de <dir>: scope_respetado:true, sin violación ni diag de entrada.
+for par in \
+  "1 control relativo|app/calc.py" \
+  "2 prefijo ./|./app/calc.py" \
+  "3 absoluta dentro de <dir>|$REPO_Y/app/calc.py" \
+  "4 prefijos ./ repetidos|././app/calc.py" \
+  "5 prefijo ./ con barra extra|.//app/calc.py" \
+  "6 directorio con ./ y barra final|./app/" \
+  "7 directorio absoluto con barra final|$REPO_Y/app/" \
+  "8 absoluta con . y .. por texto|$REPO_Y/./app/../app/calc.py" \
+  "9 absoluta por un symlink a <dir>|$ENLACE_Y/app/calc.py"; do
+  etiqueta="brazo ${par%%|*}"; entrada="${par#*|}"
+  brazo_y "$etiqueta" "$REPO_Y" "$JSON_DENTRO_Y" "$entrada"
+  sin_diag_y "$etiqueta" "fuera de scope"
+  sin_diag_y "$etiqueta" "diag: entrada"
+done
+# brazo 10: <dir> pasado por el symlink, entrada absoluta por el path real.
+brazo_y "brazo 10 <dir> por symlink" "$ENLACE_Y" "$JSON_DENTRO_Y" "$REPO_Y/app/calc.py"
+sin_diag_y "brazo 10 <dir> por symlink" "fuera de scope"
+sin_diag_y "brazo 10 <dir> por symlink" "diag: entrada"
+# brazo 11: absoluta FUERA de <dir> (otro repo con la misma estructura) → false + diag propio.
+brazo_y "brazo 11 absoluta fuera (otro repo)" "$REPO_Y" "$JSON_FUERA_Y" "$REPO_Y2/app/calc.py"
+printf '%s\n' "$RED_ERR" | grep -qxF "diag: fuera de scope: app/calc.py" \
+  || fallo_y "brazo 11 absoluta fuera (otro repo): stderr no trae exactamente 'diag: fuera de scope: app/calc.py'. stderr: $(printf '%s' "$RED_ERR" | tr '\n' ' ')"
+con_diag_y "brazo 11 absoluta fuera (otro repo)" "$DIAG_FUERA_Y" "$REPO_Y2/app/calc.py"
+# brazo 12: absoluta que escapa de <dir> con '..' hacia el otro repo → false + diag propio.
+ESCAPE_Y="$REPO_Y/../$(basename "$REPO_Y2")/app/calc.py"
+brazo_y "brazo 12 absoluta que escapa con .." "$REPO_Y" "$JSON_FUERA_Y" "$ESCAPE_Y"
+con_diag_y "brazo 12 absoluta que escapa con .." "$DIAG_FUERA_Y" "$ESCAPE_Y"
+# brazo 13: la entrada de afuera no matchea nada, pero tampoco anula a las demás.
+brazo_y "brazo 13 afuera + control" "$REPO_Y" "$JSON_DENTRO_Y" "app/calc.py" "$REPO_Y2/app/calc.py"
+sin_diag_y "brazo 13 afuera + control" "fuera de scope"
+con_diag_y "brazo 13 afuera + control" "$DIAG_FUERA_Y" "$REPO_Y2/app/calc.py"
+# brazos 14-15: la raíz misma no equivale a '.' (normalizar nunca amplía el scope).
+brazo_y "brazo 14 raíz absoluta" "$REPO_Y" "$JSON_FUERA_Y" "$REPO_Y"
+con_diag_y "brazo 14 raíz absoluta" "$DIAG_RAIZ_Y" "$REPO_Y"
+brazo_y "brazo 15 raíz como ./" "$REPO_Y" "$JSON_FUERA_Y" "./"
+con_diag_y "brazo 15 raíz como ./" "$DIAG_RAIZ_Y" "./"
+if [ -n "$FALLOS_Y" ]; then
+  echo "FAIL (y): $(printf '%s' "$FALLOS_Y" | grep -c '^  - ') chequeo(s) en rojo:"
+  printf '%s' "$FALLOS_Y"
+  exit 1
+fi
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos, stems genéricos de paquete (__init__) no cuentan como cobertura de baseline, atribuible:false solo con comparación de fallos concluyente — runner con formato no cubierto o control sin nodeids → atribuible:true, scope-file: '.' sigue siendo todo y el marcador no es prefijo, entradas './' y absolutas dentro de <dir> (también por symlink) normalizadas, absolutas fuera de <dir> y la raíz misma no matchean nada y se reportan)"

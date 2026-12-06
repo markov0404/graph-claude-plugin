@@ -24,7 +24,11 @@
 #                  "todo el repo está en scope" (ningún archivo puede
 #                  violar scope). La línea literal `tests-nuevos-registrar`
 #                  (si aparece) es un no-op documental: no cambia el
-#                  contrato ni cuenta como prefijo real.
+#                  contrato ni cuenta como prefijo real. Las dos valen
+#                  SOLO como líneas literales; toda otra entrada se
+#                  normaliza antes de comparar (`./app/calc.py` y
+#                  `<dir>/app/calc.py` cubren `app/calc.py`) — ver
+#                  "Normalización del scope-file".
 #
 # stdout: UNA línea JSON —
 #   {"tests_intactos":bool,"suite_verde":bool,"scope_respetado":bool,"oraculo_independiente":bool,"atribuible":bool}
@@ -71,6 +75,36 @@
 #                           en baseline, sin contar los stems genéricos de
 #                           paquete — ver abajo) no tenía ningún test de
 #                           baseline cubriéndola. Caso normal: true.
+#
+# Normalización del scope-file (tarea red-scope-normalizacion, 2026-12-06):
+# path_in_scope compara contra paths relativos a la raíz tal como los da git,
+# así que cada entrada — ya recortada de espacios de borde y distinta de las
+# líneas literales `.` y `tests-nuevos-registrar` — se normaliza antes:
+#   - los prefijos `./` se quitan, uno o varios y con las barras que los
+#     sigan (`./app/calc.py`, `././app/calc.py`, `.//app/calc.py` →
+#     `app/calc.py`), y también todas las barras finales (`app//` → `app`).
+#   - una ruta absoluta se canonicaliza en forma lógica (`.`, `..` y `//` por
+#     texto, como `cd` sin -P, que es como red.sh entra a <dir>) y se recorre
+#     desde `/` hacia abajo: el PRIMER prefijo que, resuelto con `cd` +
+#     `pwd -P` — lo mismo que red.sh hace con <dir> —, es exactamente <dir>
+#     la vuelve relativa a la raíz (`<dir>/app/calc.py` → `app/calc.py`,
+#     también si la entrada llega por un symlink a <dir> o si <dir> se pasó
+#     por uno). Lo que queda DEBAJO de <dir> no se resuelve: git nombra los
+#     paths por texto, y resolver un `app/enlace` interno podría convertirlo
+#     en el directorio al que apunta, que es ampliar.
+#   - una ruta absoluta que no cae dentro de <dir> (otro repo, o una que
+#     escapa con `..`) no matchea nada y se reporta, una línea por entrada,
+#     con `diag: entrada absoluta del scope-file fuera de <dir> …: <entrada>`.
+#     No baja scope_respetado por sí sola: lo baja, como siempre, un archivo
+#     tocado que ninguna entrada cubra.
+#   - una entrada que tras normalizar designa la raíz misma (`./`, `<dir>`,
+#     `<dir>/`) NO equivale a la línea `.`: no matchea nada y se reporta con
+#     `diag: entrada del scope-file que designa la raíz de <dir> …: <entrada>`.
+# Normalizar nunca amplía el scope: una entrada cubre, como mucho, lo que su
+# ruta designa. Caso real: con el mismo cambio sobre `app/calc.py`, el scope
+# `./app/calc.py` o `<dir>/app/calc.py` daba `diag: fuera de scope:
+# app/calc.py` y scope_respetado:false — violación espuria
+# (`tests/test-red.sh`, caso (y); lo vigente que no cambia, caso (x)).
 #
 # Heurística de "área tocada" (sin ejecutar la suite dos veces): se compara
 # el "stem" del nombre de archivo (basename sin extensión, sin afijos
@@ -269,6 +303,14 @@
 #     nodeid aparece en los dos brazos), el conjunto actual no está vacío pero
 #     está incompleto; si lo reconocido ⊆ lo de la base, atribuible:false sin
 #     haber visto el fallo nuevo no reconocido. Declarado, no resuelto.
+#   - Normalización del scope-file: una entrada RELATIVA solo pierde sus
+#     prefijos `./` y sus barras finales; los segmentos `.`, `..` o `//`
+#     interiores (`app/./calc.py`, `app/../x`) no se resuelven y, como antes,
+#     no matchean nada, sin diag. Y una ruta absoluta que llega a <dir> por un
+#     symlink que apunta a un SUBdirectorio del repo (`/otro/enlace` →
+#     `<dir>/app`) se reporta como fuera de <dir>: solo se reconoce el prefijo
+#     que resuelve a <dir> mismo (falso negativo de scope_respetado, la
+#     dirección segura).
 set -euo pipefail
 
 # Determinismo independiente del invocador: nunca heredamos el locale del
@@ -342,20 +384,97 @@ BASELINE_SHA="$(gitq -C "$DIR" rev-parse "${BASELINE}^{commit}")"
 [ -r "$SCOPE_FILE" ] || fail_closed "scope-file '$SCOPE_FILE' no se puede leer"
 
 # --- scope-file: paths/prefijos permitidos --------------------------------
+# Cada entrada se normaliza antes de guardarla (ver "Normalización del
+# scope-file" en el encabezado): path_in_scope compara contra paths relativos
+# a la raíz tal como los da git.
+
+# canon_logica <ruta-absoluta>: la forma lógica canónica de la ruta — `.`,
+# `..` y `//` resueltos por texto, como los resuelve `cd` sin -P —, sin tocar
+# el disco.
+canon_logica() {
+  local resto="$1" seg out=""
+  while [ -n "$resto" ]; do
+    seg="${resto%%/*}"
+    if [ "$seg" = "$resto" ]; then
+      resto=""
+    else
+      resto="${resto#*/}"
+    fi
+    case "$seg" in
+      ""|.) ;;
+      ..) out="${out%/*}" ;;
+      *) out="$out/$seg" ;;
+    esac
+  done
+  printf '%s' "${out:-/}"
+}
+
+# abs_a_relativa <ruta-absoluta-canónica>: recorre los prefijos de la ruta
+# desde `/` hacia abajo y, en el PRIMERO que resuelto con `cd` + `pwd -P`
+# — igual que red.sh resuelve <dir> — es exactamente $DIR, imprime el resto
+# (relativo a la raíz; vacío si la ruta es <dir> mismo) y sale 0. El resto no
+# se resuelve: debajo de <dir> los paths se comparan por texto, como los
+# nombra git. Sin ningún prefijo que resuelva a $DIR sale 1 (fuera de <dir>);
+# un prefijo que no existe o no se puede recorrer corta la búsqueda, porque
+# ninguno más largo podría recorrerse.
+abs_a_relativa() {
+  local resto="${1#/}" prefijo="/" seg real
+  while :; do
+    real="$(cd "$prefijo" 2>/dev/null && pwd -P)" || return 1
+    if [ "$real" = "$DIR" ]; then
+      printf '%s' "$resto"
+      return 0
+    fi
+    [ -n "$resto" ] || return 1
+    seg="${resto%%/*}"
+    if [ "$seg" = "$resto" ]; then
+      resto=""
+    else
+      resto="${resto#*/}"
+    fi
+    prefijo="${prefijo%/}/$seg"
+  done
+}
+
 SCOPE_ALL=false
 SCOPE_ENTRIES=()
+SCOPE_DIAGS=()
 while IFS= read -r sline || [ -n "$sline" ]; do
   sline="${sline%$'\r'}"
   # trim espacios de borde
   sline="${sline#"${sline%%[![:space:]]*}"}"
   sline="${sline%"${sline##*[![:space:]]}"}"
   [ -z "$sline" ] && continue
+  # las dos líneas especiales valen SOLO literales: nunca tras normalizar.
   [ "$sline" = "tests-nuevos-registrar" ] && continue
   if [ "$sline" = "." ]; then
     SCOPE_ALL=true
     continue
   fi
-  SCOPE_ENTRIES+=("${sline%/}")
+  entrada="$sline"
+  # ruta absoluta → relativa a la raíz si cae dentro de <dir>; si no, no
+  # matchea nada (normalizar nunca amplía el scope) y se reporta.
+  if [ "${entrada:0:1}" = "/" ]; then
+    if ! entrada="$(abs_a_relativa "$(canon_logica "$entrada")")"; then
+      SCOPE_DIAGS+=("entrada absoluta del scope-file fuera de <dir> ('$DIR'): no matchea ningún archivo — normalizar nunca amplía el scope: $sline")
+      continue
+    fi
+  fi
+  # prefijos './' (uno o varios, con las barras que los sigan)
+  while [ "${entrada:0:2}" = "./" ]; do
+    entrada="${entrada#./}"
+    entrada="${entrada#"${entrada%%[!/]*}"}"
+  done
+  # barras finales (todas)
+  while [ "${entrada%/}" != "$entrada" ]; do
+    entrada="${entrada%/}"
+  done
+  # la raíz misma no equivale a la línea '.'
+  if [ -z "$entrada" ] || [ "$entrada" = "." ]; then
+    SCOPE_DIAGS+=("entrada del scope-file que designa la raíz de <dir> sin ser la línea '.': no matchea ningún archivo — solo la línea literal '.' pone todo el repo en scope: $sline")
+    continue
+  fi
+  SCOPE_ENTRIES+=("$entrada")
 done < "$SCOPE_FILE"
 
 path_in_scope() {
@@ -457,6 +576,14 @@ TOUCHED_FOR_SCOPE="$ALL_CHANGED"
 if [ -n "$NEW_TEST_FILES" ] && [ -n "$ALL_CHANGED" ]; then
   TOUCHED_FOR_SCOPE="$(comm -23 <(printf '%s\n' "$ALL_CHANGED" | sort -u) <(printf '%s\n' "$NEW_TEST_FILES" | sort -u))"
 fi
+
+# Entradas del scope-file que normalizar descartó (fuera de <dir>, o la raíz
+# misma): se reportan en el orden del scope-file, antes de las violaciones.
+for sdiag in "${SCOPE_DIAGS[@]:-}"; do
+  if [ -n "$sdiag" ]; then
+    echo "diag: $sdiag" >&2
+  fi
+done
 
 SCOPE_RESPETADO=true
 VIOLATIONS=""
