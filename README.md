@@ -151,6 +151,7 @@ tests/test-exploracion.sh    # deterministic, free
 tests/test-hook.sh           # deterministic, free
 tests/test-manifiestos.sh    # deterministic, free
 tests/test-init-docs.sh      # deterministic, free
+tests/test-init-git.sh       # deterministic, free
 tests/run-scenarios.sh       # end-to-end: spawns real headless sessions
 ```
 
