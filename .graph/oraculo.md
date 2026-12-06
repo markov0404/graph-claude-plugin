@@ -1,5 +1,5 @@
 # Mapa de oráculo · graph-plugin
-> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: red-pyc
+> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: exploracion-agregar-sin-perdida
 
 | área / comportamiento | checks | fuerza | vigencia | origen |
 |---|---|---|---|---|
@@ -11,7 +11,7 @@
 | generador de fixtures desechables | tests/make-fixtures.sh (1 tests) | fuerte | 1adb2c1 | init 2026-09-08 |
 | orquestador de la suite de escenarios | tests/run-scenarios.sh (0 tests), tests/test-run-scenarios.sh (0 tests) | débil | 83ada90,8b6ff23 | tarea runner-suite-real |
 | tests/scenarios.md | tests/scenarios.md (0 tests) | débil | 5752a86 | init 2026-09-08 |
-| exploracion.sh: grafo de exploración | tests/test-exploracion.sh (0 tests) | débil | 93e073a | init 2026-09-08 |
+| exploracion.sh: grafo de exploración, y `agregar` reescribiendo sin pérdida — prosa no UTF-8 conservada byte a byte (caso (ee)), modo del archivo (ff), symlink que sigue siendo link con el destino escrito (gg), ningún archivo nuevo junto al grafo tras éxito/fallo/concurrencia (hh), fin de línea CRLF conservado (ii) | tests/test-exploracion.sh (0 tests) | débil | d53ebb4 | tarea exploracion-agregar-sin-perdida |
 | hook SessionStart: inyección de INDEX | tests/test-hook.sh (0 tests) | débil | 427c53f | init 2026-09-08 |
 | oraculo-map.sh: scan/verify/fuerza y podas | tests/test-oraculo-map.sh (17 tests) | fuerte | 4f746d3 | init 2026-09-08 |
 | red.sh: veredicto de la ruta pelada (4 flags + atribuible), solo lectura sobre el dir verificado (index y gitdir intactos en worktree enlazado con test staged, caso (s)), locale fijado (stdout/stderr/rc byte-idénticos entre un invocador en C y uno en UTF-8 que colacione distinto, caso (t)) y artefactos de ejecución (`.pyc`/`.class`/directorios de cache bajo `tests/`) que no cuentan como tests nuevos del agente mientras un test real mezclado con ellos sí, caso (u) | tests/test-red.sh (1 tests) | fuerte | 4c54be4 | tarea red-pyc |
@@ -28,3 +28,4 @@
 - que `tools/red.sh` no escriba en el gitdir del dir verificado con CUALQUIER cmd-suite: el caso (s) de `tests/test-red.sh` lo mide para su suite (sha256 de todo el gitdir antes/después) y el `.git` puntero se elimina de la copia desechable; la propiedad general se verificó por inspección del diff, no con una suite que ejecute git dentro de la copia (tarea red-index-leak)
 - que el caso (t) de `tests/test-red.sh` se SALTE con mensaje claro en una máquina sin locale UTF-8 que colacione distinto que C: esa rama solo se verificó por lectura (esta máquina tiene `en_US.utf8`); y que `tests_fallidos:` y los mensajes gettext de git/cp sean locale-independientes con una suite ROJA: lo cubre el `export LC_ALL=C` global por construcción, sin caso que lo mida (tarea red-locale)
 - que los artefactos de ejecución sigan contando como archivos tocados para `scope_respetado` (un scope que no cubra `tests/__pycache__/` los reporta `fuera de scope`, igual que siempre pasó con `app/__pycache__/`) y que `dist/`/`build/` NO se poden como artefacto (un directorio de tests puede llamarse así): ambos límites declarados en el header de `tools/red.sh`, verificados ad-hoc en un brazo (scope `app/newmod.py` → `scope_respetado:false` listando los tres `.pyc`), sin caso en `tests/test-red.sh` que los mida; tampoco hay caso que plante una por una las ramas `.mypy_cache`/`.ruff_cache`/`.tox`/`.venv`/`venv`/`node_modules` ni `.pyo`/`.so`/`.o`/`.jar`/`.wasm` — cubiertas por construcción del patrón (tarea red-pyc)
+- ramas de `tools/exploracion.sh agregar` sin caso en la suite: `chown` necesario (root sobre un archivo ajeno) o imposible (falla cerrada), python sin `fcntl`, `flock` que falla (`ENOLCK`/`EBADF` en NFS), archivo sin permiso de escritura (0444 → falla cerrada: verificado ad-hoc, no en la suite), identidad byte a byte con el tool anterior para archivos LF (verificada ad-hoc con `cmp`), la ablación de la verificación de inodo (ad-hoc: la atrapa (bb)); y los límites declarados en el header — enlaces duros, xattrs/ACLs, `.exploracion-*.tmp` huérfano tras SIGKILL — sin medir (tarea exploracion-agregar-sin-perdida)
