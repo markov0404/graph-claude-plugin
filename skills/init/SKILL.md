@@ -30,7 +30,11 @@ resto intacto.
 **Modo no interactivo** (sin usuario que pueda responder): omite las
 preguntas de las fases 5 y 6 (la fase 1 ya define su propio comportamiento no
 interactivo): en fase 5 imprime el resumen sin esperar correcciones, y en
-fase 6 aplica el default (commitear `.graph/`) registrándolo en `decisions.md`.
+fase 6 no pregunta: si es un refresh y `decisions.md` ya registra la decisión
+commitear-vs-`.gitignore`, aplica esa decisión ya registrada (sin agregar otra
+fila) y dice en el resumen cuál se aplicó; solo si no hay ninguna, aplica el
+default (commitear `.graph/`) registrándolo en `decisions.md`. Si se commitea,
+siempre con el comando limitado a `.graph` que prescribe la fase 6.
 
 ## Fase 2 — Escaneo paralelo (solo lectura)
 
@@ -352,7 +356,38 @@ aprendizaje del repo.
 
 ## Fase 6 — Git
 
-Pregunta UNA vez (AskUserQuestion): ¿commitear `.graph/` (recomendado, es
-conocimiento del repo) o agregarlo a `.gitignore`? Ejecuta la elección,
-regístrala en `decisions.md`, y si es commit: `git add .graph && git commit -m "GRAPH: base de conocimiento inicial"`.
 En repos sin git: solo genera los archivos y dilo en el resumen.
+
+**Refresh (`.graph/` ya existía al empezar esta corrida)**: ANTES de
+preguntar nada, leé `.graph/decisions.md` y buscá la decisión de git ya
+registrada — una fila que diga que `.graph/` se commitea, o que va a
+`.gitignore`; si hay varias, vale la más reciente. Si la encontrás, NO
+vuelvas a preguntar: aplicala tal cual (commitear con el comando de refresh
+de abajo, o asegurar que `.graph/` siga en `.gitignore` y no commitear) y
+decí en el resumen cuál se aplicó y de qué fila sale (p. ej. «se aplicó la
+decisión registrada el 2026-08-31 en `decisions.md`: commitear `.graph/`»).
+Reaplicarla no es una decisión nueva: no agregues otra fila por eso. Solo si
+`decisions.md` no registra ninguna, seguí como en un arranque.
+
+**Arranque, o refresh sin decisión registrada**: pregunta UNA vez
+(AskUserQuestion): ¿commitear `.graph/` (recomendado, es conocimiento del
+repo) o agregarlo a `.gitignore`? Ejecuta la elección y regístrala en
+`decisions.md` con una de estas dos frases en la columna de decisión, para
+que el próximo refresh la encuentre sin ambigüedad: «`.graph/` se commitea
+al repo» o «`.graph/` va a `.gitignore`».
+
+**El commit se limita SIEMPRE a `.graph/`.** Si la decisión (registrada o
+recién tomada) es commitear, usá exactamente el comando que corresponda —
+con el pathspec `-- .graph` también en el `git commit`:
+
+- arranque (`.graph/` recién creado): `git add -- .graph && git commit -m "GRAPH: base de conocimiento inicial" -- .graph`
+- refresh (`.graph/` ya existía): `git add -- .graph && git commit -m "GRAPH: refresca la base de conocimiento" -- .graph`
+
+Un `git commit` sin pathspec commitea el index ENTERO: arrastraría lo que el
+usuario ya tenía en stage fuera de `.graph/` (p. ej. un `src/x.js` staged).
+Con `-- .graph`, git commitea solo esos paths y deja el resto del index como
+estaba: lo ajeno sigue en stage, sin commitear. Por lo mismo, nunca
+`git commit -a`, ni `git add -A` o `git add .` (meterían en stage cambios del
+usuario que no son de GRAPH). Si `git status --porcelain -- .graph` sale
+vacío (un refresh que no cambió nada), no hay commit que hacer: no corras el
+comando y dilo en el resumen.
