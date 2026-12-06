@@ -121,12 +121,16 @@ esa celda, la iteración no está registrada (aunque el resto de sus
 columnas esté completo) — la Fase 8 (punto de cierre del grafo) falla el
 cierre si hay algún intento exploratorio sin su fila de Preregistro
 correspondiente. Ver regla dura 8 (`SKILL.md`): si lo observado diverge de
-lo preregistrado (acá, o del RED/GREEN esperado en régimen `conocido` —
-ver Fase 6 de `SKILL.md`, efecto #1, y Tier S/M), es una anomalía — se
-registra (qué se esperaba/qué se observó) y se presenta la bifurcación
-(a)/(b) al humano en modo interactivo (o `pendiente` + continuar en no
-interactivo/`--gate-aprobado`, regla dura 8) ANTES de seguir "arreglando"
-en silencio.
+lo preregistrado acá, es una anomalía — se registra (qué se esperaba/qué
+se observó) y se presenta la bifurcación (a)/(b) al humano en modo
+interactivo (o `pendiente` + continuar en no interactivo/`--gate-aprobado`,
+regla dura 8) ANTES de seguir "arreglando" en silencio. Esa política de
+`pendiente` + continuar es SOLO para divergencias durante la ejecución: el
+RED/GREEN esperado en la PRIMERA escritura del efecto #1 (ejemplo positivo
+que ya pasa / anti-ejemplo que falla — Fase 6 de `SKILL.md`) NO la usa, en
+ningún régimen — conserva el bloqueo (regla dura 8) y, en no
+interactivo/`--gate-aprobado` sin quien responda, cierra con
+`cerrado por bloqueo (pre-aprobado)` por la excepción de la regla dura 5.
 
 (Las capturas que llegaron al gate — elegida y descartadas por el HUMANO —
 se escriben al grafo de exploración recién en Fase 8, al cerrar la tarea,
