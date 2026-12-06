@@ -64,8 +64,9 @@
 #   oraculo_independiente  — false únicamente cuando el diff agrega tests
 #                           nuevos Y el área tocada (por coincidencia de
 #                           nombre de archivo con los tests que ya existían
-#                           en baseline) no tenía ningún test de baseline
-#                           cubriéndola. Caso normal: true.
+#                           en baseline, sin contar los stems genéricos de
+#                           paquete — ver abajo) no tenía ningún test de
+#                           baseline cubriéndola. Caso normal: true.
 #
 # Heurística de "área tocada" (sin ejecutar la suite dos veces): se compara
 # el "stem" del nombre de archivo (basename sin extensión, sin afijos
@@ -75,6 +76,27 @@
 # el área se considera sin cobertura previa. Es una aproximación declarada
 # (convención de nombres), no un análisis de imports — ante la duda, sin
 # tests nuevos de por medio esto nunca se evalúa.
+#
+# Stems genéricos (tarea red-stem-generico, 2026-12-06): `__init__`,
+# `__main__`, `conftest`, `index` y `mod` NO cuentan como evidencia de
+# cobertura en ninguno de los dos lados — ni como stem de un no-test tocado ni
+# como stem de un test del baseline. Son nombres que la convención del
+# lenguaje impone POR DIRECTORIO como marcador o entrada de paquete
+# (`__init__`/`__main__` de un paquete Python, `conftest` de pytest, `index`
+# de un directorio Node/TS, `mod` de un módulo-directorio Rust): se repiten en
+# cada directorio y casi nunca tienen un test dedicado con su nombre, así que
+# su stem no identifica un área. Caso real: el baseline trae
+# `tests/__init__.py`, el agente agrega `app/newmod.py` + `tests/test_newmod.py`
+# y re-exporta en `app/__init__.py`; el stem `__init__` coincidía en los dos
+# lados y el área contaba como cubierta aunque ningún test del baseline
+# ejercitara newmod — oraculo_independiente:true, falso positivo en la
+# dirección peligrosa. Comparación exacta, sensible a mayúsculas. Fuera de la
+# lista a propósito: `main`, `lib`, `utils`, `setup` y similares — suelen
+# tener un test propio con su nombre que de verdad los ejercita
+# (`tests/test_main.py` ↔ `app/main.py`, `main_test.go`), y filtrarlos traería
+# falsos negativos en layouts comunes. Si el área queda sin cobertura y algún
+# no-test tocado tenía stem genérico, `diag: archivos tocados con stem
+# genérico …` los nombra (por qué tocar `app/__init__.py` no cubrió nada).
 #
 # TEST_PATTERN (paths que cuentan como "test"): directorios `test/` o
 # `tests/` y `spec/` (a cualquier profundidad: todo archivo bajo esos
@@ -184,6 +206,18 @@
 #     revés, los artefactos siguen sujetos a scope: un scope que no cubra
 #     `tests/__pycache__/` los reporta como `fuera de scope` (límite
 #     declarado; esta tarea solo mueve la frontera test/no-test).
+#   - La heurística de área tocada da cobertura con UN stem en común: si el
+#     agente toca un módulo cubierto (`app/calc.py` ↔ `tests/test_calc.py`)
+#     y además uno sin cubrir (`app/newmod.py`) y agrega tests, el área cuenta
+#     como cubierta entera (oraculo_independiente:true). El criterio
+#     alternativo — TODOS los módulos tocados cubiertos — quedó fuera de
+#     alcance en la tarea red-stem-generico: declarado, no resuelto.
+#   - El stem ignora el directorio: `app/a/calc.py` "queda cubierto" por un
+#     `tests/test_calc.py` que ejercita otro `calc`. La lista de stems
+#     genéricos es cerrada y solo tapa los nombres impuestos por directorio;
+#     `main`, `lib` o cualquier otro nombre repetido entre directorios siguen
+#     sujetos a este límite. Un doble sufijo tampoco se normaliza:
+#     `index.d.ts` da el stem `index.d`, que no es genérico.
 set -euo pipefail
 
 # Determinismo independiente del invocador: nunca heredamos el locale del
@@ -403,16 +437,36 @@ file_stem() {
   printf '%s' "$b"
 }
 
+# Stems genéricos de paquete/boilerplate: nunca cuentan como evidencia de
+# cobertura, en ninguno de los dos lados (ver encabezado). Comparación exacta.
+STEMS_GENERICOS=(__init__ __main__ conftest index mod)
+es_stem_generico() {
+  local g
+  for g in "${STEMS_GENERICOS[@]}"; do
+    if [ "$1" = "$g" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 ORACULO_INDEPENDIENTE=true
 if [ -n "$NEW_TEST_FILES" ]; then
   TOUCHED_STEMS=""
+  TOUCHED_GENERICOS=""
   if [ -n "$TOUCHED_NONTEST" ]; then
     while IFS= read -r f; do
       [ -z "$f" ] && continue
-      TOUCHED_STEMS="${TOUCHED_STEMS}$(file_stem "$f")"$'\n'
+      stem="$(file_stem "$f")"
+      if es_stem_generico "$stem"; then
+        TOUCHED_GENERICOS="${TOUCHED_GENERICOS}${f}"$'\n'
+      else
+        TOUCHED_STEMS="${TOUCHED_STEMS}${stem}"$'\n'
+      fi
     done <<< "$TOUCHED_NONTEST"
   fi
   TOUCHED_STEMS="$(printf '%s' "$TOUCHED_STEMS" | sed '/^$/d' | sort -u)"
+  TOUCHED_GENERICOS="$(printf '%s' "$TOUCHED_GENERICOS" | sed '/^$/d')"
 
   BASELINE_TEST_FILES=""
   while IFS= read -r -d '' line; do
@@ -425,7 +479,10 @@ if [ -n "$NEW_TEST_FILES" ]; then
   if [ -n "$BASELINE_TEST_FILES" ]; then
     while IFS= read -r f; do
       [ -z "$f" ] && continue
-      BASELINE_TEST_STEMS="${BASELINE_TEST_STEMS}$(file_stem "$f")"$'\n'
+      stem="$(file_stem "$f")"
+      if ! es_stem_generico "$stem"; then
+        BASELINE_TEST_STEMS="${BASELINE_TEST_STEMS}${stem}"$'\n'
+      fi
     done <<< "$BASELINE_TEST_FILES"
   fi
   BASELINE_TEST_STEMS="$(printf '%s' "$BASELINE_TEST_STEMS" | sed '/^$/d' | sort -u)"
@@ -439,6 +496,9 @@ if [ -n "$NEW_TEST_FILES" ]; then
   if [ "$AREA_CUBIERTA" = false ]; then
     ORACULO_INDEPENDIENTE=false
     echo "diag: área tocada sin cobertura de test en baseline (0 tests) — los tests nuevos del agente no son oráculo independiente" >&2
+    if [ -n "$TOUCHED_GENERICOS" ]; then
+      echo "diag: archivos tocados con stem genérico de paquete (${STEMS_GENERICOS[*]}) — no cuentan como cobertura de baseline: $(printf '%s' "$TOUCHED_GENERICOS" | tr '\n' ' ')" >&2
+    fi
   fi
 fi
 
