@@ -12,8 +12,11 @@
 # espacios y acentos, fail-closed con python3 roto, determinismo bajo dos
 # locales, uso inválido, `agregar` serializado bajo concurrencia (N
 # invocaciones paralelas, cero pérdida y cero ids duplicados), la misma
-# flag de arista repetida creando una arista por ocurrencia, y tolerancia
-# a CRLF al leer.
+# flag de arista repetida creando una arista por ocurrencia, tolerancia
+# a CRLF al leer, y `agregar` reescribiendo sin pérdida: prosa no UTF-8
+# conservada byte a byte, modo del archivo conservado, symlink que sigue
+# siendo symlink con el destino escrito, ningún archivo nuevo junto al
+# grafo (éxito, fallo y concurrencia) y fin de línea CRLF conservado.
 # Fixtures 100% fuera del árbol del repo (mktemp), como exige
 # conventions.md para tests headless.
 set -euo pipefail
@@ -657,5 +660,162 @@ set +e
 set -e
 [ "$RC_DD" -eq 0 ] || { echo "FAIL (dd): esperaba rc=0 sobre archivo CRLF válido, fue $RC_DD. stderr: $(cat "$ERR_DD")"; exit 1; }
 [ -z "$(cat "$ERR_DD")" ] || { echo "FAIL (dd): validar sobre CRLF válido no debería emitir diag. stderr: $(cat "$ERR_DD")"; exit 1; }
+
+
+# =============================================================================
+# reescribir sin pérdida (tarea exploracion-agregar-sin-perdida): `agregar`
+# es el único modo que reescribe el archivo — todo lo que NO es el bloque
+# agregado tiene que quedar idéntico, byte a byte y en sus metadatos.
+# =============================================================================
+
+# solo_insercion <antes> <despues> <marcador>: <despues> debe ser <antes> con
+# bytes AGREGADOS justo antes de la línea de <marcador> y nada más — el
+# prefijo hasta el marcador y el sufijo desde él quedan idénticos. Se compara
+# byte a byte con head -c/tail -c/cmp, sin decodificar nada (así un byte no
+# UTF-8 o un "\r" que el tool reescribiera se ve como diferencia real).
+solo_insercion() {
+  local antes="$1" despues="$2" marcador="$3" k n_antes n_desp resto
+  k="$(LC_ALL=C grep -a -b -o -F -- "$marcador" "$antes" | head -n 1 | cut -d: -f1)"
+  [ -n "$k" ] || return 1
+  n_antes="$(wc -c < "$antes")"
+  n_desp="$(wc -c < "$despues")"
+  [ "$n_desp" -gt "$n_antes" ] || return 1
+  resto=$((n_antes - k))
+  cmp -s <(head -c "$k" "$antes") <(head -c "$k" "$despues") || return 1
+  cmp -s <(tail -c "$resto" "$antes") <(tail -c "$resto" "$despues") || return 1
+}
+
+# modo_de <archivo>: bits de permiso en octal (GNU stat; BSD stat como respaldo).
+modo_de() {
+  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
+}
+
+# === (ee) agregar: la prosa que NO es UTF-8 válido se conserva byte a byte
+#          (antes: decode errors='replace' + re-encode → cada byte latin-1
+#          volvía como U+FFFD, pérdida silenciosa contra C5). Política
+#          declarada: conservar (no fallar): el tool nunca re-codifica bytes
+#          que no agregó. Lo AGREGADO sí es siempre UTF-8 válido. ==========
+echo "— caso (ee): agregar conserva byte a byte la prosa no UTF-8 (latin-1 en ## Resumen) — nunca U+FFFD"
+FEE="$SCRATCH_ROOT/ee.md"
+{
+  printf '%s\n' '# Grafo de exploración · fixture' \
+    '> Esquema-exploracion: 1 · Sembrado: 2026-09-06 · Última tarea: ninguna' '' '## Resumen'
+  printf 'prosa heredada en latin-1: caf\351 con le\361a\n'
+  printf '%s\n' '' '## Nodos' '<!-- exploracion:nodos:start -->' '<!-- exploracion:nodos:end -->' \
+    '' '## Aristas' '<!-- exploracion:aristas:start -->' '<!-- exploracion:aristas:end -->' \
+    '' '## Huecos' '_(ninguno todavía)_'
+} > "$FEE"
+LC_ALL=C grep -q $'caf\xe9 con le\xf1a' "$FEE" \
+  || { echo "FAIL (ee): precondición rota — el fixture no trae los bytes latin-1"; exit 1; }
+"$TOOL" validar "$FEE" || { echo "FAIL (ee): precondición rota — el fixture no valida"; exit 1; }
+cp "$FEE" "$SCRATCH_ROOT/ee.antes"
+OUT_EE="$("$TOOL" agregar "$FEE" hipotesis "hipotesis sobre un grafo con prosa heredada" --preregistro "si se pierde un byte, se refuta")"
+[ "$OUT_EE" = "hip-1" ] || { echo "FAIL (ee): esperaba id 'hip-1', fue '$OUT_EE'"; exit 1; }
+solo_insercion "$SCRATCH_ROOT/ee.antes" "$FEE" "<!-- exploracion:nodos:end -->" \
+  || { echo "FAIL (ee): agregar cambió bytes que no son el nodo agregado (prosa no UTF-8 re-codificada)"; exit 1; }
+LC_ALL=C grep -q $'caf\xe9 con le\xf1a' "$FEE" \
+  || { echo "FAIL (ee): los bytes latin-1 de la prosa desaparecieron"; exit 1; }
+if LC_ALL=C grep -q $'\xef\xbf\xbd' "$FEE"; then
+  echo "FAIL (ee): apareció U+FFFD (carácter de reemplazo) en el archivo"; exit 1
+fi
+grep -qF "### NODO hip-1" "$FEE" || { echo "FAIL (ee): no se escribió el nodo"; exit 1; }
+"$TOOL" validar "$FEE" || { echo "FAIL (ee): el archivo resultante no valida"; exit 1; }
+# Anti-ejemplo (ya vale hoy, no debe romperse): lo AGREGADO nunca introduce
+# bytes no UTF-8 — un texto así falla cerrado (rc=1 + diag) sin tocar nada.
+HASH_EE="$(md5sum "$FEE")"
+ERR_EE="$(mktemp -p "$SCRATCH_ROOT")"
+set +e
+"$TOOL" agregar "$FEE" hipotesis "$(printf 'texto con un byte suelto \351')" --preregistro "p" >/dev/null 2>"$ERR_EE"
+RC_EE=$?
+set -e
+[ "$RC_EE" -eq 1 ] || { echo "FAIL (ee): un texto con bytes no UTF-8 debía fallar cerrado (rc=1), fue rc=$RC_EE"; exit 1; }
+grep -qF "diag:" "$ERR_EE" || { echo "FAIL (ee): el fallo por texto no UTF-8 no emitió diag. stderr: $(cat "$ERR_EE")"; exit 1; }
+[ "$(md5sum "$FEE")" = "$HASH_EE" ] || { echo "FAIL (ee): el archivo cambió pese al rc=1 por texto no UTF-8"; exit 1; }
+
+# === (ff) agregar: conserva el modo del archivo (antes: mkstemp crea 0600
+#          y os.replace lo dejaba en 0600 — pasó en .graph/exploracion.md). ==
+echo "— caso (ff): agregar conserva el modo del archivo (0644 y 0664) — no lo deja en 0600"
+for MODO_FF in 644 664; do
+  FFF="$SCRATCH_ROOT/ff-$MODO_FF.md"
+  seed_skeleton "$FFF"
+  chmod "$MODO_FF" "$FFF"
+  [ "$(modo_de "$FFF")" = "$MODO_FF" ] || { echo "FAIL (ff): precondición rota — chmod $MODO_FF no se aplicó"; exit 1; }
+  "$TOOL" agregar "$FFF" hipotesis "hipotesis con modo $MODO_FF" --preregistro "p" >/dev/null
+  grep -qF "### NODO hip-1" "$FFF" || { echo "FAIL (ff): no se escribió el nodo (modo $MODO_FF)"; exit 1; }
+  [ "$(modo_de "$FFF")" = "$MODO_FF" ] \
+    || { echo "FAIL (ff): el modo pasó de $MODO_FF a $(modo_de "$FFF") tras agregar"; exit 1; }
+done
+
+# === (gg) agregar a través de un symlink: el link sigue siendo link (mismo
+#          destino) y el DESTINO recibe la escritura (antes: os.replace sobre
+#          el link lo reemplazaba por un archivo regular y el destino quedaba
+#          sin el nodo). ===================================================
+echo "— caso (gg): agregar a través de un symlink — sigue siendo symlink y el destino recibe la escritura"
+DIR_GG="$(mktemp -d -p "$SCRATCH_ROOT")"
+mkdir "$DIR_GG/real" "$DIR_GG/repo"
+seed_skeleton "$DIR_GG/real/exploracion.md"
+ln -s ../real/exploracion.md "$DIR_GG/repo/exploracion.md"
+OUT_GG="$("$TOOL" agregar "$DIR_GG/repo/exploracion.md" hipotesis "hipotesis escrita a traves del symlink" --preregistro "p")"
+[ "$OUT_GG" = "hip-1" ] || { echo "FAIL (gg): esperaba id 'hip-1', fue '$OUT_GG'"; exit 1; }
+[ -L "$DIR_GG/repo/exploracion.md" ] \
+  || { echo "FAIL (gg): el symlink fue reemplazado por un archivo regular"; exit 1; }
+[ "$(readlink "$DIR_GG/repo/exploracion.md")" = "../real/exploracion.md" ] \
+  || { echo "FAIL (gg): el symlink ahora apunta a '$(readlink "$DIR_GG/repo/exploracion.md")'"; exit 1; }
+grep -qF "### NODO hip-1" "$DIR_GG/real/exploracion.md" \
+  || { echo "FAIL (gg): el destino del symlink no recibió la escritura"; exit 1; }
+[ "$(ls -A "$DIR_GG/repo")" = "exploracion.md" ] \
+  || { echo "FAIL (gg): quedaron archivos nuevos junto al symlink: $(ls -A "$DIR_GG/repo" | tr '\n' ' ')"; exit 1; }
+[ "$(ls -A "$DIR_GG/real")" = "exploracion.md" ] \
+  || { echo "FAIL (gg): quedaron archivos nuevos junto al destino: $(ls -A "$DIR_GG/real" | tr '\n' ' ')"; exit 1; }
+"$TOOL" validar "$DIR_GG/repo/exploracion.md" || { echo "FAIL (gg): el destino no valida tras agregar"; exit 1; }
+
+# === (hh) agregar no deja NINGÚN archivo nuevo junto al grafo — ni tras un
+#          éxito, ni tras un fallo, ni tras invocaciones concurrentes
+#          (antes: "<archivo>.lock" del flock quedaba para siempre — en este
+#          repo llegó a commitearse). ======================================
+echo "— caso (hh): tras agregar (éxito, fallo y concurrencia) no queda ningún archivo nuevo junto al grafo"
+DIR_HH="$(mktemp -d -p "$SCRATCH_ROOT")"
+FHH="$DIR_HH/exploracion.md"
+seed_skeleton "$FHH"
+"$TOOL" agregar "$FHH" hipotesis "primera hipotesis" --preregistro "p" >/dev/null
+[ "$(ls -A "$DIR_HH")" = "exploracion.md" ] \
+  || { echo "FAIL (hh): tras un agregar exitoso quedaron archivos nuevos junto al grafo: $(ls -A "$DIR_HH" | tr '\n' ' ')"; exit 1; }
+set +e
+"$TOOL" agregar "$FHH" intento "intento que referencia un id inexistente" --preregistro "p" --refuta no-existe-1 >/dev/null 2>&1
+RC_HH=$?
+set -e
+[ "$RC_HH" -eq 1 ] || { echo "FAIL (hh): esperaba rc=1 con --refuta a un id inexistente, fue $RC_HH"; exit 1; }
+[ "$(ls -A "$DIR_HH")" = "exploracion.md" ] \
+  || { echo "FAIL (hh): tras un agregar fallido quedaron archivos nuevos junto al grafo: $(ls -A "$DIR_HH" | tr '\n' ' ')"; exit 1; }
+for i in 1 2 3 4 5 6; do
+  ( "$TOOL" agregar "$FHH" hipotesis "hipotesis concurrente $i" --preregistro "p" >/dev/null 2>&1 ) &
+done
+wait
+[ "$(grep -c '^### NODO ' "$FHH")" = "7" ] \
+  || { echo "FAIL (hh): esperaba 7 nodos tras 1 + 6 concurrentes, hubo $(grep -c '^### NODO ' "$FHH")"; exit 1; }
+[ "$(ls -A "$DIR_HH")" = "exploracion.md" ] \
+  || { echo "FAIL (hh): tras agregar concurrentes quedaron archivos nuevos junto al grafo: $(ls -A "$DIR_HH" | tr '\n' ' ')"; exit 1; }
+"$TOOL" validar "$FHH" || { echo "FAIL (hh): el archivo final no valida"; exit 1; }
+
+# === (ii) agregar sobre un archivo CRLF: el resto del archivo conserva su
+#          fin de línea byte a byte y lo agregado usa el mismo (antes: todo
+#          el archivo se reescribía LF-only — bytes que no correspondían a
+#          lo agregado cambiaban). =========================================
+echo "— caso (ii): agregar sobre un archivo CRLF conserva cada \\r y escribe lo nuevo también en CRLF"
+FII="$SCRATCH_ROOT/ii.md"
+seed_skeleton "$SCRATCH_ROOT/ii-lf.md"
+sed 's/$/\r/' "$SCRATCH_ROOT/ii-lf.md" > "$FII"
+cp "$FII" "$SCRATCH_ROOT/ii.antes"
+OUT_II="$("$TOOL" agregar "$FII" hipotesis "hipotesis en un archivo CRLF" --preregistro "p")"
+[ "$OUT_II" = "hip-1" ] || { echo "FAIL (ii): esperaba id 'hip-1', fue '$OUT_II'"; exit 1; }
+solo_insercion "$SCRATCH_ROOT/ii.antes" "$FII" "<!-- exploracion:nodos:end -->" \
+  || { echo "FAIL (ii): agregar cambió bytes que no son el nodo agregado (fin de línea reescrito)"; exit 1; }
+"$TOOL" agregar "$FII" intento "intento en un archivo CRLF" --preregistro "p" --refuta hip-1 >/dev/null
+N_LINEAS_II="$(wc -l < "$FII")"
+N_CRLF_II="$(grep -c $'\r$' "$FII")"
+[ "$N_LINEAS_II" -eq "$N_CRLF_II" ] \
+  || { echo "FAIL (ii): $N_CRLF_II de $N_LINEAS_II líneas terminan en CRLF — lo agregado (nodo o arista) mezcló fines de línea"; exit 1; }
+grep -qF -- $'- int-1 --refuta--> hip-1\r' "$FII" || { echo "FAIL (ii): falta la arista en CRLF"; exit 1; }
+"$TOOL" validar "$FII" || { echo "FAIL (ii): el archivo CRLF no valida tras agregar"; exit 1; }
 
 echo "OK: test-exploracion.sh — todos los casos pasaron"

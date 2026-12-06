@@ -252,6 +252,14 @@
 #     existe: rc=1 con diag, el archivo NO se toca (todo o nada). Éxito:
 #     imprime el id nuevo asignado (una línea) a stdout, rc=0.
 #
+#     Reescritura sin pérdida (tarea exploracion-agregar-sin-perdida): el
+#     bloque nuevo se inserta en los BYTES originales — todo byte que no es
+#     lo agregado queda idéntico (prosa no UTF-8, fin de línea CRLF/CR, lo
+#     que sea); el modo y el dueño/grupo del archivo se conservan; un
+#     symlink sigue siendo symlink y la escritura cae en su destino; y no
+#     queda ningún archivo nuevo junto al grafo. Detalle, política ante
+#     UTF-8 inválido y límites en "Escritura sin pérdida", más abajo.
+#
 #     <tipo> acepta con o sin tilde: hipotesis|hipótesis, intento,
 #     anomalia|anomalía, referencia-sota (también el alias "sota").
 #
@@ -298,19 +306,73 @@
 # idénticas no divergen según el locale del invocador (incluye ids/textos
 # con acentos, como en los tests con paths y descripciones acentuadas).
 #
-# Fin de línea: el archivo se ESCRIBE siempre LF-only (`write_atomic` junta
-# las líneas con "\n"; ningún modo de este tool emite "\r"). Al LEER, sin
-# embargo, `read_text` normaliza CRLF/CR-solo a LF ANTES de partir en
-# líneas (hallazgo adversarial r10 #5: sin esto, un archivo CRLF —p.ej.
-# editado en Windows— dejaba un "\r" colgando al final de cada línea, y
-# como los regexes de campo/nodo/arista no lo toleraban, CADA línea fallaba
-# el parseo con diagnósticos genéricos de "línea no reconocida" en vez de
-# un único diag claro sobre el fin de línea — fail-closed técnicamente
-# correcto pero indepurable). Con la normalización, un archivo CRLF válido
-# por lo demás valida rc=0 igual que su equivalente LF; `sanitize_field`
+# Fin de línea: al LEER para parsear, `decode_text` normaliza CRLF/CR-solo a
+# LF ANTES de partir en líneas (hallazgo adversarial r10 #5: sin esto, un
+# archivo CRLF —p.ej. editado en Windows— dejaba un "\r" colgando al final
+# de cada línea, y como los regexes de campo/nodo/arista no lo toleraban,
+# CADA línea fallaba el parseo con diagnósticos genéricos de "línea no
+# reconocida" en vez de un único diag claro sobre el fin de línea —
+# fail-closed técnicamente correcto pero indepurable). Con la normalización,
+# un archivo CRLF válido por lo demás valida rc=0 igual que su equivalente
+# LF. Esa normalización es SOLO para parsear: hasta la tarea
+# exploracion-agregar-sin-perdida, `agregar` reescribía el archivo entero
+# desde el texto normalizado (LF-only: un archivo CRLF quedaba convertido
+# entero a LF); hoy inserta sus líneas en los bytes originales — cada
+# línea existente conserva su fin de línea tal cual y las nuevas toman el
+# de la línea que las precede (un archivo LF da exactamente el mismo
+# resultado que antes; uno CRLF recibe lo nuevo en CRLF). `sanitize_field`
 # sigue reemplazando cualquier "\r" que sobreviva DENTRO de un valor de
 # campo (pegado a mano, no de fin de línea) por un espacio, como red de
 # seguridad adicional al escribir.
+#
+# Escritura sin pérdida (tarea exploracion-agregar-sin-perdida): `agregar`
+# es el ÚNICO modo que reescribe el archivo (`validar`, `repite` y `resumen`
+# son de solo lectura), y lo reescribe sin perder nada de lo que no agregó:
+#   - Bytes: el bloque nuevo se inserta en el buffer de BYTES leído del
+#     archivo (`split_raw_lines` + `insert_before_marker_raw`); nada se
+#     decodifica para volver a codificarse. Antes el texto se decodificaba
+#     con errors='replace' y se escribía de vuelta, así que todo byte no
+#     UTF-8 de la prosa (p.ej. "caf" + 0xE9 en latin-1 dentro de ## Resumen)
+#     volvía como U+FFFD: pérdida silenciosa, contra C5. Política elegida
+#     ante un archivo que no es UTF-8 válido: CONSERVAR, no fallar —
+#     `validar` acepta esos archivos (la prosa no se parsea), así que fallar
+#     solo en `agregar` rompería "mismas validaciones que `validar`"; y
+#     conservando, la operación sigue siendo útil sin perder ni un byte. El
+#     decode con errors='replace' de `decode_text` sigue existiendo, pero
+#     SOLO para parsear y diagnosticar: ningún modo escribe ese texto. Lo
+#     AGREGADO, en cambio, es siempre UTF-8 válido: si <texto> o un flag de
+#     texto trae bytes que no lo son, `agregar` falla cerrado (rc=1, diag
+#     que nombra el argumento, archivo intacto).
+#   - Modo y dueño: el temporal recibe los bits de permiso del original y,
+#     si difieren, su dueño/grupo, ANTES del rename (antes quedaba con el
+#     0600 de `mkstemp` — le pasó a `.graph/exploracion.md` de este repo).
+#     Si el dueño/grupo no se puede replicar (usuario sin privilegio sobre
+#     un archivo ajeno), falla cerrado sin tocar nada: cambiar el dueño en
+#     silencio sería la misma pérdida que cambiar el modo. `fsync` del
+#     temporal antes del rename: un corte deja el archivo viejo o el nuevo,
+#     nunca uno vacío.
+#   - Symlink: se escribe en el DESTINO resuelto (`os.path.realpath`, que
+#     resuelve también cadenas de links y directorios enlazados), con el
+#     temporal en el directorio del destino; el link queda intacto (antes
+#     `os.replace` sobre el link lo convertía en un archivo regular y el
+#     destino no recibía nada).
+#   - Ningún archivo nuevo junto al grafo: el lock vive en el inodo del
+#     propio archivo, no en el filesystem (ver "exclusión entre escritores",
+#     más abajo), y el temporal se renombra sobre el destino o se borra ante
+#     cualquier fallo.
+# Límites CONOCIDOS y declarados (no arreglados):
+#   - Enlaces duros: el rename crea un inodo nuevo, así que otro nombre del
+#     mismo archivo conserva el contenido viejo (el vínculo se rompe).
+#   - Atributos extendidos y ACLs del original no se copian al temporal.
+#   - Un SIGKILL (o un corte) entre `mkstemp` y el rename deja un
+#     `.exploracion-*.tmp` junto al destino: el temporal tiene que estar en
+#     el mismo filesystem para que el rename sea atómico, y el único
+#     directorio garantizado es el del destino.
+#   - Un archivo sin permiso de escritura (p.ej. 0444) falla cerrado: el
+#     lock abre el archivo para escritura (ver "exclusión entre
+#     escritores"). Antes se reescribía igual por rename y quedaba en 0600.
+#   - Python sin `fcntl` (no POSIX): `agregar` falla cerrado; los modos de
+#     solo lectura siguen funcionando.
 set -euo pipefail
 
 # Determinismo independiente del invocador (idéntico a oraculo-map.sh).
@@ -320,11 +382,9 @@ export PYTHONIOENCODING='utf-8:surrogateescape'
 
 DONE=false
 TMP_ROOT=""
-LOCK_DIR_HELD=""
 
 on_exit() {
   local rc=$?
-  release_lock
   if [ -n "$TMP_ROOT" ]; then
     rm -rf "$TMP_ROOT" 2>/dev/null || true
   fi
@@ -343,57 +403,50 @@ fail_closed() {
 
 TMP_ROOT="$(mktemp -d)"
 
-# --- lock de archivo (serializa el ciclo read-modify-write de `agregar`) ---
-# Hallazgo adversarial r10 #2: `agregar` es parse_file → calcular id nuevo
-# → write_atomic, TODO dentro de UN proceso python. `write_atomic` es
-# atómico en el rename final, pero eso NO serializa el ciclo COMPLETO entre
-# dos invocaciones DISTINTAS de este script sobre el MISMO archivo: dos
+# --- exclusión entre escritores (serializa el ciclo read-modify-write de `agregar`) ---
+# Hallazgo adversarial r10 #2: `agregar` es parse → calcular id nuevo →
+# write_atomic, TODO dentro de UN proceso python. `write_atomic` es atómico
+# en el rename final, pero eso NO serializa el ciclo COMPLETO entre dos
+# invocaciones DISTINTAS de este script sobre el MISMO archivo: dos
 # `agregar` concurrentes pueden ambos leer el mismo estado viejo, calcular
 # el MISMO id nuevo, y escribir cada uno un `write_atomic` que reemplaza
 # por completo al del otro — ambos terminan con rc=0 e imprimen un id,
 # pero el archivo final solo tiene el nodo del que escribió último: el
-# otro nodo (y su id impreso al llamador) desaparece en silencio. Se
-# serializa el ciclo completo con un lock exclusivo por archivo ANTES de
-# invocar `run_py agregar`, usando `flock(1)` si está disponible (namespace
-# de lock separado del archivo de datos, vía un descriptor sobre
-# "<archivo>.lock", liberado automáticamente al cerrar el fd = al salir
-# este proceso) y, si no, un fallback 100% portable sin deps: un directorio
-# "<archivo>.lockdir" creado con `mkdir` (atómico en cualquier POSIX, a
-# diferencia de comprobar-y-crear un archivo con `[ -e ]` + `touch`) con
-# espera activa acotada. Solo `agregar` toma este lock: los demás modos son
-# de solo lectura y `write_atomic` (rename) garantiza que SIEMPRE ven o el
-# archivo viejo completo o el nuevo completo, nunca un estado a medio
-# escribir.
-release_lock() {
-  if [ -n "$LOCK_DIR_HELD" ]; then
-    rmdir "$LOCK_DIR_HELD" 2>/dev/null || true
-    LOCK_DIR_HELD=""
-  fi
-}
-
-acquire_lock() {
-  local archivo="$1"
-  if command -v flock >/dev/null 2>&1; then
-    local lockfile="${archivo}.lock"
-    exec {EXPLORACION_LOCKFD}>"$lockfile" \
-      || fail_closed "agregar: no se pudo abrir '$lockfile' para el lock"
-    flock -x "$EXPLORACION_LOCKFD" \
-      || fail_closed "agregar: no se pudo adquirir el lock de '$archivo'"
-    return 0
-  fi
-  # Fallback portable (cero deps): mkdir es atómico — exactamente UN
-  # invocador concurrente puede crear el directorio; el resto reintenta.
-  local lockdir="${archivo}.lockdir"
-  local waited=0
-  while ! mkdir "$lockdir" 2>/dev/null; do
-    sleep 0.05
-    waited=$((waited + 1))
-    if [ "$waited" -ge 1200 ]; then
-      fail_closed "agregar: no se pudo adquirir el lock de '$archivo' (mkdir '$lockdir') tras ~60s — otro proceso lo retiene o quedó huérfano"
-    fi
-  done
-  LOCK_DIR_HELD="$lockdir"
-}
+# otro nodo (y su id impreso al llamador) desaparece en silencio. Por eso
+# el ciclo completo va bajo un lock exclusivo por archivo.
+#
+# Mecanismo vigente (tarea exploracion-agregar-sin-perdida): `flock(LOCK_EX)`
+# vía el módulo `fcntl` de python3 (stdlib) sobre el PROPIO archivo de
+# datos — el destino ya resuelto si <archivo> es un symlink —, tomado DENTRO
+# del intérprete embebido (`lock_target`), sin ningún archivo auxiliar. Tras
+# adquirirlo se verifica que el inodo bloqueado siga siendo el del path
+# (`fstat` del fd contra `stat` del path); si otro `agregar` lo reemplazó
+# mientras se esperaba, se suelta y se reintenta sobre el inodo vigente. La
+# lectura sale de ese fd y el lock se suelta recién DESPUÉS del rename.
+#   - Sin carrera: todo escritor retiene el lock del inodo vigente desde la
+#     lectura hasta el rename; uno que esperó sobre un inodo ya reemplazado
+#     lo detecta (inodo ≠ path) y vuelve a bloquear el vigente, así que dos
+#     escritores nunca leen el mismo estado para escribir encima.
+#   - Sin residuo: el lock es estado del kernel sobre el inodo, no una
+#     entrada del filesystem — no hay nada que borrar ni que pueda quedar
+#     huérfano junto al grafo.
+#   - `r+b` y no `rb`: en NFS el flock exclusivo se emula con locks POSIX,
+#     que exigen el fd abierto para escritura. Consecuencia declarada: un
+#     archivo sin permiso de escritura (p.ej. 0444) falla cerrado en vez de
+#     reescribirse por rename.
+# Lo que había antes y por qué se fue: `flock(1)` sobre un "<archivo>.lock"
+# hermano que nunca se borraba (quedaba junto al grafo para siempre — en
+# este repo llegó a commitearse `.graph/exploracion.md.lock`) y, sin
+# `flock(1)` (macOS no lo trae), un directorio "<archivo>.lockdir" creado
+# con `mkdir` que un proceso matado dejaba huérfano (y bloqueaba ~60s a los
+# siguientes). Los dos ensuciaban el directorio del grafo; el lock sobre el
+# inodo no ensucia nada y ya no depende del binario `flock(1)`. Python sin
+# `fcntl` (no POSIX) → `agregar` falla cerrado con diag; los modos de solo
+# lectura no lo necesitan.
+#
+# Solo `agregar` toma este lock: los demás modos son de solo lectura y el
+# rename de `write_atomic` garantiza que SIEMPRE ven o el archivo viejo
+# completo o el nuevo completo, nunca un estado a medio escribir.
 
 # run_py <modo> <args...>: ejecuta el intérprete embebido capturando
 # stdout/stderr por separado. Relee stdout tal cual (éxito o no — algunos
@@ -425,15 +478,18 @@ run_py() {
   return "$rc"
 }
 
-# Script python embebido (stdlib: re, sys, os, tempfile, unicodedata). Un
-# solo cuerpo para los 4 modos: comparten `parse_file` (la ÚNICA función
-# que lee y valida la gramática) así que no hay una segunda heurística de
+# Script python embebido (stdlib: re, sys, os, stat, tempfile, unicodedata;
+# `fcntl` solo en `agregar`). Un solo cuerpo para los 4 modos: comparten
+# `parse_text` (la ÚNICA función que valida la gramática — `parse_file` la
+# envuelve para los modos de solo lectura y `agregar` la aplica a los bytes
+# leídos bajo el lock) así que no hay una segunda heurística de
 # "qué es válido" que pueda divergir entre `validar` y lo que `agregar`
 # exige antes de escribir (mismo principio que scan≡fuerza en
 # oraculo-map.sh).
 read -r -d '' PY_EXPLORACION <<'PYEOF' || true
 import os
 import re
+import stat
 import sys
 import tempfile
 import unicodedata
@@ -515,19 +571,50 @@ def id_sort_key(node_id):
     return (prefix, n)
 
 
+class AgregarError(Exception):
+    """Fallo de `agregar` con diagnóstico propio y accionable: siempre antes
+    del rename, así que el archivo queda intacto."""
+
+
+def decode_text(raw):
+    """Texto para PARSEAR y DIAGNOSTICAR — jamás para escribir de vuelta.
+    `errors='replace'` mantiene parseable un archivo con prosa no UTF-8
+    (la prosa no se parsea), y ningún modo escribe este texto: `agregar`
+    inserta sobre los bytes originales (ver `split_raw_lines`), así que un
+    byte no UTF-8 nunca vuelve como U+FFFD."""
+    text = raw.decode("utf-8", errors="replace")
+    # Tolera CRLF/CR-solo al LEER (hallazgo adversarial r10 #5): un editor
+    # externo (o alguien en Windows) puede dejar el archivo en CRLF. Sin
+    # esto, cada línea terminaba con un "\r" colgante que los regexes de
+    # campo/nodo/arista (anclados con "$") no toleraban, y el archivo
+    # fallaba línea por línea con diagnósticos genéricos de "línea no
+    # reconocida" en vez de un fallo claro y único. Normalizar ANTES de
+    # partir en líneas hace que un archivo CRLF válido por lo demás valide
+    # igual que su equivalente LF. La normalización es solo de este texto:
+    # al escribir, cada línea conserva su fin de línea original.
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_text(path):
     with open(path, "rb") as fh:
         raw = fh.read()
-    text = raw.decode("utf-8", errors="replace")
-    # Tolera CRLF/CR-solo al LEER (hallazgo adversarial r10 #5): el archivo
-    # se ESCRIBE siempre LF-only, pero un editor externo (o alguien en
-    # Windows) puede dejarlo en CRLF. Sin esto, cada línea terminaba con un
-    # "\r" colgante que los regexes de campo/nodo/arista (anclados con "$")
-    # no toleraban, y el archivo fallaba línea por línea con diagnósticos
-    # genéricos de "línea no reconocida" en vez de un fallo claro y único.
-    # Normalizar ANTES de partir en líneas hace que un archivo CRLF válido
-    # por lo demás valide igual que su equivalente LF.
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return decode_text(raw)
+
+
+EOL_BYTES_RE = re.compile(rb'(\r\n|\r|\n)')
+
+
+def split_raw_lines(raw):
+    """Parte los BYTES originales en pares (contenido, fin_de_línea), con
+    fin ∈ {b"\\r\\n", b"\\r", b"\\n", b""} — exactamente las mismas fronteras
+    que `decode_text` (normaliza esos tres a "\\n" y luego se parte), así que
+    el i-ésimo par es la i-ésima línea de `ParseResult.lines` (el decode con
+    'replace' nunca consume ni produce "\\r"/"\\n"). Concatenar contenido+fin
+    de todos los pares reproduce `raw` byte a byte."""
+    parts = EOL_BYTES_RE.split(raw)
+    pairs = [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+    pairs.append((parts[-1], b""))
+    return pairs
 
 
 class ParseResult(object):
@@ -540,13 +627,19 @@ class ParseResult(object):
 
 
 def parse_file(path):
-    pr = ParseResult()
     try:
         text = read_text(path)
     except OSError as exc:
+        pr = ParseResult()
         pr.errors.append("no se pudo leer '%s': %s" % (path, exc))
         return pr
+    return parse_text(text)
 
+
+def parse_text(text):
+    """La ÚNICA función que valida la gramática: la usan `parse_file` (modos
+    de solo lectura) y `agregar` (sobre los bytes leídos bajo el lock)."""
+    pr = ParseResult()
     lines = text.split("\n")
     pr.lines = lines
 
@@ -708,7 +801,16 @@ def _finalize_node(pr, current, seen_ids):
         pr.node_by_id[nid] = record
 
 
-def insert_before_marker(lines, marker, new_lines):
+def insert_before_marker_raw(pairs, lines, marker, new_lines):
+    """Inserta `new_lines` (str sin fin de línea, ya saneadas) justo antes de
+    la línea cuyo texto parseado es `marker`, sobre los pares de BYTES de
+    `split_raw_lines` — ningún par existente se toca. Las líneas nuevas
+    llevan el fin de línea de la línea que las precede (un archivo LF da lo
+    mismo que siempre; uno CRLF recibe lo nuevo en CRLF). `lines` (texto
+    parseado) se actualiza en paralelo para que una segunda inserción
+    encuentre su marcador en el índice correcto. Lo agregado se codifica
+    UTF-8 estricto: `mode_agregar` ya rechazó antes todo argumento que no
+    lo sea."""
     idx = None
     for i, l in enumerate(lines):
         if l.strip() == marker:
@@ -716,17 +818,77 @@ def insert_before_marker(lines, marker, new_lines):
             break
     if idx is None:
         raise RuntimeError("marcador no encontrado al insertar: %s" % marker)
-    return lines[:idx] + new_lines + lines[idx:]
+    eol = pairs[idx - 1][1] if idx > 0 else b""
+    if not eol:
+        eol = pairs[idx][1] or b"\n"
+    nuevos = [(l.encode("utf-8"), eol) for l in new_lines]
+    return pairs[:idx] + nuevos + pairs[idx:], lines[:idx] + list(new_lines) + lines[idx:]
 
 
-def write_atomic(path, text):
-    d = os.path.dirname(os.path.abspath(path)) or "."
+def lock_target(target):
+    """Exclusión entre escritores SIN archivo de lock: abre `target` (el
+    destino ya resuelto) en `r+b` y toma `flock(LOCK_EX)` sobre ESE inodo.
+    Tras adquirirlo verifica que el inodo bloqueado siga siendo el que está
+    en el path: si otro `agregar` lo reemplazó (rename) mientras se
+    esperaba, el lock quedó sobre un inodo ya desenlazado — se suelta y se
+    reintenta sobre el vigente. Devuelve (fh, stat): el llamador lee de `fh`
+    y lo cierra (suelta el lock) recién DESPUÉS del rename. `r+b` y no `rb`:
+    en NFS el flock exclusivo se emula con locks POSIX, que exigen el fd
+    abierto para escritura."""
+    try:
+        import fcntl
+    except ImportError:
+        raise AgregarError(
+            "agregar: este python3 no trae el módulo fcntl (no es POSIX): sin él no hay "
+            "exclusión entre escritores concurrentes — no se escribió nada")
+    while True:
+        try:
+            fh = open(target, "r+b")
+        except OSError as exc:
+            raise AgregarError(
+                "agregar: no se pudo abrir '%s' para lectura y escritura (%s) — no se escribió nada"
+                % (target, exc.strerror or exc))
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            st_fd = os.fstat(fh.fileno())
+            st_path = os.stat(target)
+        except OSError as exc:
+            fh.close()
+            raise AgregarError(
+                "agregar: no se pudo tomar el lock de '%s' (%s) — no se escribió nada"
+                % (target, exc.strerror or exc))
+        if (st_fd.st_dev, st_fd.st_ino) == (st_path.st_dev, st_path.st_ino):
+            return fh, st_fd
+        fh.close()
+
+
+def write_atomic(target, data, st):
+    """Reemplaza `target` (destino ya resuelto, nunca un symlink) por `data`
+    (bytes) de forma atómica, conservando del original (`st`) el modo y el
+    dueño/grupo. El temporal vive en el directorio del destino (mismo
+    filesystem: rename atómico) y ante cualquier fallo se borra — el
+    original queda intacto."""
+    d = os.path.dirname(target) or "."
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".exploracion-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(text.encode("utf-8"))
-        os.replace(tmp, path)
-    except Exception:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tst = os.stat(tmp)
+        uid = st.st_uid if st.st_uid != tst.st_uid else -1
+        gid = st.st_gid if st.st_gid != tst.st_gid else -1
+        if uid != -1 or gid != -1:
+            try:
+                os.chown(tmp, uid, gid)
+            except OSError as exc:
+                raise AgregarError(
+                    "agregar: no se puede conservar el dueño/grupo de '%s' (uid %d, gid %d) en la "
+                    "versión nueva (%s); cambiarlo en silencio sería perderlo — no se escribió nada"
+                    % (target, st.st_uid, st.st_gid, exc.strerror or exc))
+        os.chmod(tmp, stat.S_IMODE(st.st_mode))
+        os.replace(tmp, target)
+    except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
@@ -846,7 +1008,35 @@ def mode_agregar(argv):
      preregistro, estado_cli, evidencia, origen, esperado, observado,
      bifurcacion_cli, fecha) = argv
 
-    pr = parse_file(path)
+    # Se escribe en el DESTINO resuelto: un symlink sigue siendo symlink y
+    # la escritura cae donde apunta (antes, os.replace sobre el link lo
+    # convertía en un archivo regular y el destino no recibía nada).
+    # Nombre deliberadamente distinto de `target`, que el bucle de aristas
+    # de `_agregar_bajo_lock` ya usa para el id destino de cada arista.
+    ruta_real = os.path.realpath(path)
+    try:
+        fh, st = lock_target(ruta_real)
+    except AgregarError as exc:
+        emit_errors([str(exc)])
+        return 1
+    try:
+        return _agregar_bajo_lock(fh, st, ruta_real, tipo_cli, texto, edge_arg,
+                                  preregistro, estado_cli, evidencia, origen,
+                                  esperado, observado, bifurcacion_cli, fecha)
+    except AgregarError as exc:
+        emit_errors([str(exc)])
+        return 1
+    finally:
+        fh.close()  # suelta el lock — siempre DESPUÉS del rename (si lo hubo)
+
+
+def _agregar_bajo_lock(fh, st, ruta_real, tipo_cli, texto, edge_arg,
+                       preregistro, estado_cli, evidencia, origen,
+                       esperado, observado, bifurcacion_cli, fecha):
+    # Se lee del fd bloqueado (el inodo vigente, verificado en lock_target):
+    # ningún otro `agregar` puede reemplazarlo hasta que este suelte el lock.
+    raw = fh.read()
+    pr = parse_text(decode_text(raw))
     if pr.errors:
         emit_errors(pr.errors)
         sys.stderr.write("diag: agregar se detiene sin escribir (el archivo no cumple el contrato)\n")
@@ -860,6 +1050,18 @@ def mode_agregar(argv):
 
     if not texto.strip():
         errors.append("texto vacío (obligatorio)")
+
+    # Lo AGREGADO es siempre UTF-8 válido (el resto del archivo se conserva
+    # byte a byte, sea lo que sea): un argumento con bytes no UTF-8 llega
+    # acá con surrogates (PYTHONUTF8 decodifica argv con surrogateescape) y
+    # se rechaza nombrándolo, en vez de reventar más tarde al codificar.
+    for nombre, valor in (("<texto>", texto), ("--preregistro", preregistro),
+                          ("--evidencia", evidencia), ("--origen", origen),
+                          ("--esperado", esperado), ("--observado", observado)):
+        try:
+            valor.encode("utf-8")
+        except UnicodeEncodeError:
+            errors.append("%s trae bytes que no son UTF-8 válido: lo agregado se escribe siempre en UTF-8 (el resto del archivo se conserva byte a byte)" % nombre)
 
     estado = estado_cli or "vivo"
     if estado not in ESTADOS:
@@ -945,12 +1147,27 @@ def mode_agregar(argv):
 
     edge_lines = ["- %s --%s--> %s" % (new_id, tipo_arista, target) for tipo_arista, target in edge_requests]
 
+    # Inserción sobre los BYTES originales: todo byte que no es lo agregado
+    # queda idéntico (prosa no UTF-8, CRLF/CR, BOM). Antes se reescribía el
+    # archivo entero desde el texto decodificado con errors='replace' y
+    # normalizado a LF — cada byte no UTF-8 volvía como U+FFFD y todo CRLF
+    # quedaba en LF.
+    pairs = split_raw_lines(raw)
     lines = list(pr.lines)
-    lines = insert_before_marker(lines, MARK_NODOS_END, node_lines)
+    if len(pairs) != len(lines):
+        raise AgregarError(
+            "agregar: error interno — las líneas parseadas (%d) no coinciden con las del archivo crudo (%d); no se escribió nada"
+            % (len(lines), len(pairs)))
+    pairs, lines = insert_before_marker_raw(pairs, lines, MARK_NODOS_END, node_lines)
     if edge_lines:
-        lines = insert_before_marker(lines, MARK_ARISTAS_END, edge_lines)
+        pairs, lines = insert_before_marker_raw(pairs, lines, MARK_ARISTAS_END, edge_lines)
 
-    write_atomic(path, "\n".join(lines))
+    try:
+        write_atomic(ruta_real, b"".join(c + e for c, e in pairs), st)
+    except OSError as exc:
+        raise AgregarError(
+            "agregar: no se pudo escribir '%s' (%s) — el archivo original no se tocó"
+            % (ruta_real, exc.strerror or exc))
 
     sys.stdout.write("%s\n" % new_id)
     return 0
@@ -1087,15 +1304,12 @@ agregar_mode() {
     edge_arg="${edge_arg%$'\x1e'}"
   fi
 
-  # Lock de archivo: serializa el ciclo read-modify-write completo (parse +
-  # asignación de id + write_atomic, todo dentro de `run_py agregar`) frente
-  # a otras invocaciones concurrentes de `agregar` sobre el MISMO archivo
-  # (ver comentario junto a `acquire_lock` arriba — hallazgo adversarial
-  # r10 #2). Se toma acá, lo más tarde posible: después de validar TODOS
-  # los argumentos de uso (arriba), para no bloquear ni competir por el
-  # lock ante un error que de todos modos no va a escribir nada.
-  acquire_lock "$archivo"
-
+  # El lock que serializa el ciclo read-modify-write completo (parse +
+  # asignación de id + write_atomic) frente a otras invocaciones de
+  # `agregar` sobre el MISMO archivo (hallazgo adversarial r10 #2) lo toma
+  # el propio `run_py agregar` (`lock_target`), sobre el archivo de datos y
+  # sin archivo auxiliar — ver el comentario de exclusión más arriba. Los
+  # errores de USO de arriba nunca llegan a pedirlo.
   local rc=0
   run_py agregar "$archivo" "$tipo_cli" "$texto" "$edge_arg" \
     "$preregistro" "$estado" "$evidencia" "$origen" \
