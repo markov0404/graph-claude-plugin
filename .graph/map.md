@@ -22,7 +22,7 @@ El orquestador: 7 reglas duras + 8 fases (0 flags/precondiciones, 1 mini-spec co
 Registro histórico de specs y planes — no se edita retroactivamente (C3); el estado vigente de cada documento vive en su índice VIVO `docs/superpowers/README.md` (exento de la congelación por el propio C3). Fuente viva del comportamiento: los skills.
 
 ## Herramientas propias (`tools/`)
-`symbol-map.sh` — extractor de símbolos de nivel superior por archivo (bash+awk, cero dependencias, política de tooling C2): JS/TS, Python y bash; conservador (estado de paridad para strings/docstrings: jamás inventa); testeado por `tests/test-symbol-map.sh` (4 casos). Lo consumen las Fases 2/4 de init para la sección de símbolos de este archivo.
+`symbol-map.sh` — extractor de símbolos de nivel superior por archivo (bash+awk, cero dependencias, política de tooling C2): JS/TS, Python y bash; conservador (estado de paridad para strings/docstrings: jamás inventa); poda los mismos directorios que `scan` de `oraculo-map.sh` (12 nombres + lo ignorado por git solo si la raíz es el toplevel git) y nunca pierde en silencio lo ilegible: lo declara en una sección propia del mapa (rc=0), o FAIL si la raíz misma es ilegible; testeado por `tests/test-symbol-map.sh` (8 casos). Lo consumen las Fases 2/4 de init para la sección de símbolos de este archivo.
 
 ## Símbolos
 <!-- symbol-map:start -->
