@@ -144,18 +144,14 @@ hypotheses and refutations.
 ## Tests
 
 ```
-tests/test-red.sh            # deterministic, free
-tests/test-oraculo-map.sh    # deterministic, free
-tests/test-symbol-map.sh     # deterministic, free
-tests/test-exploracion.sh    # deterministic, free
-tests/test-hook.sh           # deterministic, free
-tests/test-manifiestos.sh    # deterministic, free
-tests/test-init-docs.sh      # deterministic, free
-tests/test-init-git.sh       # deterministic, free
+tests/test-*.sh              # deterministic, free — one per tool or contract
 tests/run-scenarios.sh       # end-to-end: spawns real headless sessions
 ```
 
-The end-to-end scenarios launch actual Claude sessions and therefore **cost
+`run-scenarios.sh` first runs every `tests/test-*.sh`, picked up by glob (a
+new deterministic test is wired in without editing the runner), then
+regenerates the fixtures and runs the end-to-end scenarios E1-E8. The
+end-to-end scenarios launch actual Claude sessions and therefore **cost
 tokens**. They use `--dangerously-skip-permissions` only inside throwaway
 fixtures created outside the repository tree, under `GRAPH_FIXTURES_DIR`
 (default `${XDG_CACHE_HOME:-$HOME/.cache}/graph-plugin/fixtures`).

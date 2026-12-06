@@ -1,5 +1,5 @@
 # Mapa de oráculo · graph-plugin
-> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: fase6-espejo-regla8
+> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: suite-esquema-y-cableado
 
 | área / comportamiento | checks | fuerza | vigencia | origen |
 |---|---|---|---|---|
@@ -9,7 +9,8 @@
 | escenario end-to-end e7 del pipeline | tests/e7-presupuesto.sh (1 tests) | débil | 17d9e51 | init 2026-09-08 |
 | escenario end-to-end e8 del pipeline | tests/e8-escalacion.sh (1 tests) | débil | dbb6465 | init 2026-09-08 |
 | generador de fixtures desechables | tests/make-fixtures.sh (1 tests) | fuerte | 1adb2c1 | init 2026-09-08 |
-| orquestador de la suite de escenarios | tests/run-scenarios.sh (0 tests), tests/test-run-scenarios.sh (0 tests) | débil | 83ada90,8b6ff23 | tarea runner-suite-real |
+| orquestador de la suite de escenarios: TODOS los `tests/test-*.sh` por glob antes del primer claude (ninguno fuera, ninguno por nombre, todos ejecutables), fixtures regenerados después, lista de E1 = los `.graph/<x>.md` que nombra `skills/init/SKILL.md`, e8 tolerando rc=2 | tests/run-scenarios.sh (0 tests), tests/test-run-scenarios.sh (0 tests) | débil | a5bcda2,c43c613 | tarea suite-esquema-y-cableado |
+| número de esquema de `.graph/` igual en sus cuatro fuentes (línea vigente de `skills/init/SKILL.md` y `skills/do/SKILL.md`, plantilla de INDEX en init, `.graph/INDEX.md`), con discrepancia/ausencia/duplicado plantados en copias fuera del árbol detectados | tests/test-esquema.sh (0 tests) | débil | f1bf9a8 | tarea suite-esquema-y-cableado |
 | tests/scenarios.md | tests/scenarios.md (0 tests) | débil | 5752a86 | init 2026-09-08 |
 | exploracion.sh: grafo de exploración | tests/test-exploracion.sh (0 tests) | débil | 93e073a | init 2026-09-08 |
 | hook SessionStart: inyección de INDEX | tests/test-hook.sh (0 tests) | débil | 427c53f | init 2026-09-08 |
@@ -34,3 +35,4 @@
 - que un `/graph:init` REAL, en un refresh, efectivamente lea `decisions.md`, no vuelva a preguntar, diga cuál decisión aplicó y corra el comando prescrito (y no otro): `tests/test-init-git.sh` asserta la INSTRUCCIÓN y ejecuta el COMANDO que la Fase 6 prescribe, nunca la CONDUCTA del modelo; observarla exige una sesión headless, que el pedido excluyó por costo. Tampoco se mide que el modelo reconozca filas viejas de `decisions.md` redactadas en prosa libre (las nuevas usan las dos frases canónicas de la Fase 6) (tarea init-refresh-git)
 - que la Fase 8 de `skills/do/SKILL.md` commitee `.graph/` sin arrastrar lo que el usuario tenga en stage: no prescribe NINGÚN comando de commit (solo el trailer, L344), así que no tiene el patrón sin pathspec que se corrigió en init, pero tampoco exige `-- .graph`; sin tocar porque otra tarea paralela edita ese archivo (tarea init-refresh-git)
 - que un `/graph:do` REAL en no interactivo/`--gate-aprobado` efectivamente CIERRE con `cerrado por bloqueo (pre-aprobado)` ante un ejemplo positivo que ya pasa o un anti-ejemplo que falla, en vez de seguir: `tests/test-skill-coherencia.sh` asserta la INSTRUCCIÓN (texto aplanado de la Fase 6 y de `references/exploracion.md`), nunca la CONDUCTA del modelo; observarla exige una sesión headless con un ejemplo plantado que ya pase, que el pedido excluyó por costo. Su fuerza se midió con 13 sujetos de mutación en `/tmp` (1 base verde + 12 rotos, cada uno en su caso), no con `oraculo-map.sh fuerza`, que lo reporta `0 tests · débil` por el hueco mecánico ya registrado para todo test bash (tarea fase6-espejo-regla8)
+- que el bucle por glob corra de verdad los `tests/test-*.sh` DENTRO de `run-scenarios.sh` y que E1 encuentre los 9 archivos tras un `/graph:init` real: `tests/test-run-scenarios.sh` lo verifica ESTÁTICAMENTE (A2/A6/A7/A8, más una simulación en copia de un `tests/test-zzz-nuevo.sh` agregado sin editar el orquestador), sin ejecutar la suite (cuesta tokens); y A8 deriva el conjunto de init de una convención de prosa — rutas `` `.graph/<x>.md` `` entre backticks en `skills/init/SKILL.md` —: si init llegara a nombrar así un archivo que NO genera, A8 fallaría y pediría revisión humana (tarea suite-esquema-y-cableado)

@@ -6,17 +6,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIXDIR="${GRAPH_FIXTURES_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/graph-plugin/fixtures}"
 CC=(claude -p --plugin-dir "$ROOT" --dangerously-skip-permissions)
 
-"$ROOT/tests/test-hook.sh"
-"$ROOT/tests/test-red.sh"
-"$ROOT/tests/test-oraculo-map.sh"
-"$ROOT/tests/test-exploracion.sh"
+# Tests deterministas y gratis: TODOS los tests/test-*.sh, por glob — un test nuevo
+# queda cableado sin editar este archivo. Corren antes de la primera sesión claude.
+for t in "$ROOT"/tests/test-*.sh; do
+  "$t"
+done
+# Fixtures limpios DESPUÉS de los tests: alguno los regenera y les deja archivos sin
+# commitear (el de symbol-map), y E1-E8 no deben heredarlos.
 "$ROOT/tests/make-fixtures.sh"
-"$ROOT/tests/test-symbol-map.sh"
 JS="$FIXDIR/fixture-js"
 
 echo "— E1: init genera .graph/ con comandos verificados"
 (cd "$JS" && "${CC[@]}" "/graph:init refresh" > /dev/null)
-for f in INDEX.md map.md conventions.md commands.md decisions.md constitution.md tasks/README.md; do
+# Todos los archivos que /graph:init genera en el esquema vigente (skills/init/SKILL.md,
+# Fases 4, 4.5 y 4.6); tests/test-run-scenarios.sh (A8) cruza esta lista con init.
+for f in INDEX.md map.md conventions.md commands.md decisions.md constitution.md tasks/README.md oraculo.md exploracion.md; do
   [ -f "$JS/.graph/$f" ] || { echo "FAIL E1: falta .graph/$f"; exit 1; }
 done
 grep -F '`npm test`' "$JS/.graph/commands.md" | grep -q '| sí' || { echo "FAIL E1: fila npm test sin verificado 'sí'"; exit 1; }
