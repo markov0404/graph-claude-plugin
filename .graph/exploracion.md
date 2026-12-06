@@ -206,6 +206,22 @@ _(sin nodos todavía)_
 - evidencia-refutacion: commit de higiene .graph/ 2026-12-06; tests/test-run-scenarios.sh (A5, docs describen la suite vigente) rc=0
 - origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
 - fecha: 2026-12-06
+### NODO int-12
+- tipo: intento
+- estado: sostenido
+- texto: fix aplicado por GRAPH, tarea red-atribuible-inconcluso (2026-12-06): atribuible:false solo con comparacion concluyente (ambos brazos con nodeids reconocidos); si no, true conservador con diag de inconcluso
+- preregistro: lo refutaria: que el ejemplo aprobado pasara ANTES del fix (no discrimina el bug) o que algun test determinista quedara rojo despues; verificado de forma independiente al mergear (RED contra el archivo de main, GREEN en la rama)
+- evidencia-refutacion: caso (w) de tests/test-red.sh RED contra red.sh de main -> GREEN; commits e4a01bb (test) y bed6ff7 (fix), merge 3fc70d6
+- origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
+- fecha: 2026-12-06
+### NODO hip-15
+- tipo: hipótesis
+- estado: vivo
+- texto: red.sh brazo de control: lo arma git archive (sin ignorados ni untracked); si la suite lee un archivo ignorado (.env, config.local) el control falla TODOS los tests con los mismos nodeids que el brazo actual, la comparacion parece concluyente y sale atribuible:false aunque la base real este verde y el cambio haya roto un test — red abierta en la direccion peligrosa; variante: salida mixta (fallos en formato reconocido y no reconocido) deja el conjunto actual incompleto
+- preregistro: lo refutaria: que el control copie los ignorados que la suite lee sin ejecutar artefactos del agente, o que un caso de test-red.sh fije que este escenario da atribuible:true
+- evidencia-refutacion: 
+- origen: sonda ad-hoc de la tarea red-atribuible-inconcluso (2026-12-06), declarada sin arreglar en el header de red.sh, decisions.md y oraculo.md: cerrarla exige redisenar el brazo de control
+- fecha: 2026-12-06
 <!-- exploracion:nodos:end -->
 
 ## Aristas
@@ -221,6 +237,8 @@ _(sin nodos todavía)_
 - int-9 --deriva-de--> hip-12
 - int-10 --sostiene--> hip-13
 - int-11 --sostiene--> hip-3
+- int-12 --sostiene--> hip-5
+- hip-15 --deriva-de--> hip-5
 <!-- exploracion:aristas:end -->
 
 ## Huecos
