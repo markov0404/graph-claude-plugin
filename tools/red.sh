@@ -29,8 +29,12 @@
 # stdout: UNA línea JSON —
 #   {"tests_intactos":bool,"suite_verde":bool,"scope_respetado":bool,"oraculo_independiente":bool,"atribuible":bool}
 #   atribuible — solo informativo si suite_verde=true. Si suite_verde=false:
-#     true  = hay fallos que NO estan en el baseline -> error determinable
-#     false = la base falla igual -> divergencia, no atribuible al cambio
+#     true  = hay fallos que NO estan en el baseline -> error determinable;
+#             también el default conservador cuando la comparación no fue
+#             concluyente (baseline no materializable, o un brazo rojo sin
+#             nodeids reconocidos — ver "Atribuible y comparación concluyente")
+#     false = la base falla igual -> divergencia, no atribuible al cambio;
+#             SOLO con comparación de conjuntos concluyente
 #
 # stderr: contrato r6 —
 #   `tests_fallidos: <nodeids>`  (de la corrida de la suite; vacía si verde
@@ -130,7 +134,34 @@
 # discover (`FAIL: <method> (<nodeid>)` / `ERROR: <method> (<nodeid>)`) y
 # TAP de `node --test` (`not ok N - <desc>`). Un runner con otro formato de
 # salida no rompe el contrato: `tests_fallidos` puede quedar vacía aun con
-# `suite_verde:false` — la línea `diag:` lo señala.
+# `suite_verde:false` — la línea `diag:` lo señala — y en ese caso la
+# comparación de `atribuible` es inconclusa (párrafo siguiente).
+#
+# Atribuible y comparación concluyente (tarea red-atribuible-inconcluso,
+# 2026-12-06): con `suite_verde:false` el brazo de control corre la misma
+# suite sobre el baseline (`git archive`) y compara CONJUNTOS de nodeids;
+# `atribuible:false` (divergencia: sin rollback) solo se declara si esa
+# comparación fue concluyente — el control sale rojo y los DOS brazos aportan
+# al menos un nodeid reconocido por el parser, sin fallos actuales fuera del
+# conjunto de la base. Si no, atribuible queda en true (el default
+# conservador que ya usaba la rama de baseline no materializable) con un diag
+# `diag: comparación de fallos inconclusa — …` por cada brazo sin nodeids:
+#   - salida actual roja sin nodeids (formato de runner no cubierto): sin
+#     conjunto actual, un NUEVOS vacío no prueba nada. Caso real: runner propio
+#     que imprime `KO -> <id>` y sale 2; la base ya tenía `KO -> a` y el
+#     cambio rompía además `b` — antes salía atribuible:false ("no hay fallos
+#     NUEVOS") y se evitaba un rollback que correspondía, la dirección
+#     peligrosa (`tests/test-red.sh`, caso (w)).
+#   - brazo de control rojo sin nodeids: mismo formato no cubierto, o el
+#     control falló por una causa DISTINTA a la de la salida actual — comando
+#     inexistente (exit 127), o un runner/dependencia sin rastrear o ignorado
+#     que `git archive` no trae (python: "can't open file", exit 2). Antes daba
+#     atribuible:true pero con el diag falso "hay fallos nuevos: …", que
+#     listaba como nuevos fallos que la base ya tenía (caso (w), segundo brazo).
+# Base verde (control exit 0) sigue siendo concluyente en true. Las formas no
+# concluyentes que la comparación por nodeids NO puede ver están en "Límites
+# conocidos" (control rojo por otra causa pero con nodeids comparables; salida
+# mixta o nodeids espurios).
 #
 # Robustez de git (contrato §7): TODOS los consumos de git van con
 # `-c core.quotepath=false` (paths con acentos no se escapan/entrecomillan)
@@ -218,6 +249,26 @@
 #     `main`, `lib` o cualquier otro nombre repetido entre directorios siguen
 #     sujetos a este límite. Un doble sufijo tampoco se normaliza:
 #     `index.d.ts` da el stem `index.d`, que no es genérico.
+#   - `atribuible` compara nodeids, no causas. Si el brazo de control falla
+#     por una causa DISTINTA pero con los MISMOS nodeids que la salida actual,
+#     la comparación parece concluyente y no lo es: p. ej. la suite lee en
+#     tiempo de test un archivo IGNORADO (`config.local`, `.env`) que la copia
+#     actual trae (`cp -r`) y `git archive` no; el control falla todos los
+#     tests con esos nodeids, NUEVOS sale vacío y queda atribuible:false aunque
+#     la base real esté VERDE y el cambio haya roto un test — la dirección
+#     peligrosa (sonda ad-hoc de la tarea red-atribuible-inconcluso). Un
+#     archivo SIN RASTREAR preexistente que la suite lea así cae en el mismo
+#     límite: red.sh lo cuenta como parte del delta (igual que para
+#     scope_respetado) y no lo distingue de uno creado por el agente. Cerrarlo
+#     exige decidir cómo se arma el control (copiar el entorno ignorado puede
+#     hacer correr al control el build del agente, p. ej. un `dist/`
+#     ignorado; marcar inconclusa toda corrida con archivos ignorados apagaría
+#     la divergencia en casi cualquier repo real): declarado, no resuelto.
+#   - Salida mixta: si la suite reporta unos fallos en un formato reconocido y
+#     otros en uno no cubierto (o una línea de log que el parser toma por
+#     nodeid aparece en los dos brazos), el conjunto actual no está vacío pero
+#     está incompleto; si lo reconocido ⊆ lo de la base, atribuible:false sin
+#     haber visto el fallo nuevo no reconocido. Declarado, no resuelto.
 set -euo pipefail
 
 # Determinismo independiente del invocador: nunca heredamos el locale del
@@ -592,6 +643,12 @@ fi
 # La prueba es mecanica: correr la MISMA suite sobre el baseline puro, en el
 # mismo entorno, y comparar CONJUNTOS de fallos (no rojo/verde: si la base ya
 # venia roja, lo que importa es si aparecieron fallos NUEVOS).
+# atribuible:false (divergencia: sin rollback) exige una comparación
+# CONCLUYENTE (tarea red-atribuible-inconcluso, ver encabezado): si alguno de
+# los dos brazos rojos no aporta ni un nodeid reconocido, no hay conjunto que
+# comparar — un NUEVOS vacío ahí no prueba nada — y atribuible queda en true,
+# el mismo default conservador de la rama de baseline no materializable, con
+# un diag por cada brazo sin nodeids.
 ATRIBUIBLE=true
 if [ "$SUITE_VERDE" = false ]; then
   CTRL="$(mktemp -d)"; TMP_DIRS+=("$CTRL")
@@ -601,14 +658,25 @@ if [ "$SUITE_VERDE" = false ]; then
     CTRL_RC=$?
     set -e
     if [ "$CTRL_RC" -ne 0 ]; then
-      CTRL_FALLIDOS="$(printf '%s\n' "$CTRL_OUT" | extract_nodeids | sort -u)"
-      ACT_FALLIDOS="$(printf '%s\n' "$SUITE_OUT" | extract_nodeids | sort -u)"
-      NUEVOS="$(comm -23 <(printf '%s\n' "$ACT_FALLIDOS") <(printf '%s\n' "$CTRL_FALLIDOS") | sed '/^$/d')"
-      if [ -z "$NUEVOS" ]; then
-        ATRIBUIBLE=false
-        echo "diag: la base sale roja igual en este entorno y no hay fallos NUEVOS — el rojo no es atribuible al cambio (divergencia, no error determinable)" >&2
-      else
-        echo "diag: la base tambien sale roja, pero hay fallos nuevos: $(printf '%s' "$NUEVOS" | tr '\n' ' ')" >&2
+      CTRL_FALLIDOS="$(printf '%s\n' "$CTRL_OUT" | extract_nodeids | sort -u | sed '/^$/d')"
+      ACT_FALLIDOS="$(printf '%s\n' "$SUITE_OUT" | extract_nodeids | sort -u | sed '/^$/d')"
+      COMPARACION_CONCLUYENTE=true
+      if [ -z "$ACT_FALLIDOS" ]; then
+        COMPARACION_CONCLUYENTE=false
+        echo "diag: comparación de fallos inconclusa — la suite actual sale roja (exit $SUITE_RC) sin ningún nodeid reconocido por el parser genérico (formato de runner no cubierto): sin conjunto actual no se puede descartar un fallo NUEVO; atribuible queda conservador en true" >&2
+      fi
+      if [ -z "$CTRL_FALLIDOS" ]; then
+        COMPARACION_CONCLUYENTE=false
+        echo "diag: comparación de fallos inconclusa — el brazo de control (baseline vía git archive) sale rojo (exit $CTRL_RC) sin ningún nodeid reconocido por el parser genérico (formato de runner no cubierto, o falló por otra causa: comando inexistente, o un runner/dependencia sin rastrear o ignorado que git archive no trae): sin conjunto de la base no se puede afirmar que falle igual; atribuible queda conservador en true" >&2
+      fi
+      if [ "$COMPARACION_CONCLUYENTE" = true ]; then
+        NUEVOS="$(comm -23 <(printf '%s\n' "$ACT_FALLIDOS") <(printf '%s\n' "$CTRL_FALLIDOS") | sed '/^$/d')"
+        if [ -z "$NUEVOS" ]; then
+          ATRIBUIBLE=false
+          echo "diag: la base sale roja igual en este entorno y no hay fallos NUEVOS — el rojo no es atribuible al cambio (divergencia, no error determinable)" >&2
+        else
+          echo "diag: la base tambien sale roja, pero hay fallos nuevos: $(printf '%s' "$NUEVOS" | tr '\n' ' ')" >&2
+        fi
       fi
     fi
   else

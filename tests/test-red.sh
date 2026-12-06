@@ -14,7 +14,12 @@
 # bajo tests/ no cuentan como tests nuevos del agente, pero un test real
 # mezclado con ellos sí; y los stems genéricos de paquete (caso (v)): tocar
 # app/__init__.py con tests/__init__.py en el baseline no cuenta como
-# cobertura del área, mientras un módulo con test propio en el baseline sí.
+# cobertura del área, mientras un módulo con test propio en el baseline sí; y
+# atribuible solo con comparación concluyente (caso (w)): una suite roja cuyo
+# formato el parser no reconoce (o un brazo de control que sale rojo sin
+# nodeids, p. ej. porque git archive no trae un runner sin rastrear) deja
+# atribuible en true con un diag de comparación inconclusa, en vez de declarar
+# divergencia sin haber podido comparar.
 # Fixtures 100% fuera del árbol del repo (mktemp), como exige conventions.md
 # para tests headless.
 set -euo pipefail
@@ -843,4 +848,121 @@ echo "$NUEVOS_V2" | grep -qF "tests/test_calc_mul.py" \
   || { echo "FAIL (v): segundo brazo: el test nuevo tests/test_calc_mul.py no se registra. stderr: $RED_ERR"; exit 1; }
 true
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos, stems genéricos de paquete (__init__) no cuentan como cobertura de baseline)"
+# === (w) atribuible:false solo con comparación de fallos CONCLUYENTE =========
+# Repro (hipótesis hip-5 del grafo de exploración, 2026-10-09; tarea
+# red-atribuible-inconcluso, 2026-12-06): el brazo de control compara CONJUNTOS
+# de nodeids que extrae el parser genérico, y con el conjunto actual vacío —
+# suite roja en un formato que extract_nodeids no reconoce — NUEVOS salía vacío
+# y red.sh declaraba atribuible:false ("la base sale roja igual … no hay fallos
+# NUEVOS") aunque el cambio hubiera roto un test: la red quedaba abierta en la
+# dirección peligrosa (se evitaba un rollback que correspondía). Suite propia
+# run_tests.py que imprime 'KO -> <id>' por cada fallo y sale 2 si hubo alguno;
+# el baseline ya trae el fallo preexistente 'KO -> a' y el cambio del agente
+# rompe además 'b'. Sin nodeids comparables la comparación es INCONCLUSA:
+# atribuible queda en true (el default conservador) con un diag propio.
+# Segundo brazo (la otra forma no concluyente, mismo criterio): el brazo de
+# control falla por una causa distinta — el runner está SIN RASTREAR y
+# `git archive` no lo trae, así que la base sale roja sin un solo nodeid
+# (python: "can't open file", exit 2) aunque la salida actual sí los aporte en
+# formato reconocido (`FAILED <id> - …`). Antes: atribuible:true pero con el
+# diag falso "hay fallos nuevos: a b" ('a' ya fallaba en la base). Los casos
+# (p) y (q) — los dos brazos aportan nodeids — siguen comparando conjuntos.
+# Las precondiciones corren la suite en copias (git archive / cp -r) con
+# PYTHONDONTWRITEBYTECODE=1: nunca dentro del repo, que no gana __pycache__.
+echo "— caso (w): comparación de fallos inconclusa (runner con formato no cubierto) → atribuible:true"
+REPO_W="$(mktemp -d -p "$SCRATCH_ROOT")"
+git -C "$REPO_W" init -q
+git -C "$REPO_W" config user.email "red-test@example.com"
+git -C "$REPO_W" config user.name "red-test"
+mkdir -p "$REPO_W/app"
+: > "$REPO_W/app/__init__.py"
+cat > "$REPO_W/app/calc.py" <<'EOF'
+def a():
+    return 0  # fallo preexistente del baseline: debería devolver 1
+
+
+def b():
+    return 2
+EOF
+cat > "$REPO_W/run_tests.py" <<'EOF'
+import sys
+
+from app.calc import a, b
+
+CASOS = {"a": lambda: a() == 1, "b": lambda: b() == 2}
+fallos = [nombre for nombre, caso in sorted(CASOS.items()) if not caso()]
+for nombre in fallos:
+    print("KO -> " + nombre)
+sys.exit(2 if fallos else 0)
+EOF
+git -C "$REPO_W" add -A
+git -C "$REPO_W" commit -q -m "baseline: suite propia con un fallo preexistente (KO -> a)"
+BASE_W="$(git -C "$REPO_W" rev-parse HEAD)"
+# el cambio del agente rompe además b.
+python3 - "$REPO_W/app/calc.py" <<'EOF'
+import sys
+p=sys.argv[1]; s=open(p).read()
+open(p,'w').write(s.replace("    return 2\n", "    return 3  # el cambio del agente rompe b\n"))
+EOF
+# precondiciones: la base imprime solo 'KO -> a' y el cambio 'KO -> a' + 'KO -> b',
+# ambos con exit 2 — hay un fallo NUEVO que el parser genérico no ve.
+CTRL_W="$(mktemp -d -p "$SCRATCH_ROOT")"
+git -C "$REPO_W" archive "$BASE_W" | tar -x -C "$CTRL_W"
+ACT_W="$(mktemp -d -p "$SCRATCH_ROOT")"
+cp -r "$REPO_W"/. "$ACT_W"/
+set +e
+SAL_BASE_W="$(cd "$CTRL_W" && PYTHONDONTWRITEBYTECODE=1 python3 run_tests.py)"; RC_BASE_W=$?
+SAL_ACT_W="$(cd "$ACT_W" && PYTHONDONTWRITEBYTECODE=1 python3 run_tests.py)"; RC_ACT_W=$?
+set -e
+[ "$SAL_BASE_W" = "KO -> a" ] && [ "$RC_BASE_W" -eq 2 ] \
+  || { echo "FAIL (w): precondición rota: la base debía imprimir solo 'KO -> a' y salir 2 (salió $RC_BASE_W: $SAL_BASE_W)"; exit 1; }
+[ "$SAL_ACT_W" = "$(printf 'KO -> a\nKO -> b')" ] && [ "$RC_ACT_W" -eq 2 ] \
+  || { echo "FAIL (w): precondición rota: el cambio debía imprimir 'KO -> a' y 'KO -> b' y salir 2 (salió $RC_ACT_W: $SAL_ACT_W)"; exit 1; }
+[ "$(git -C "$REPO_W" status --porcelain -uall)" = " M app/calc.py" ] \
+  || { echo "FAIL (w): precondición rota: el único cambio debía ser app/calc.py (status: $(git -C "$REPO_W" status --porcelain -uall | tr '\n' ' '))"; exit 1; }
+SCOPE_W="$(new_scope app)"
+run_red "$REPO_W" "$BASE_W" "python3 run_tests.py" "$SCOPE_W"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (w): exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos true
+assert_field suite_verde false
+assert_field scope_respetado true
+assert_field oraculo_independiente true
+assert_field atribuible true
+echo "$RED_ERR" | grep -qE '^tests_fallidos: *$' \
+  || { echo "FAIL (w): tests_fallidos debía quedar vacía (formato 'KO -> <id>' no cubierto por el parser). stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "diag: comparación de fallos inconclusa — la suite actual sale roja (exit 2) sin ningún nodeid reconocido" \
+  || { echo "FAIL (w): stderr no trae el diag de comparación inconclusa por la salida actual. stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "no hay fallos NUEVOS" \
+  && { echo "FAIL (w): stderr sigue declarando 'no hay fallos NUEVOS' sin conjunto actual que comparar. stderr: $RED_ERR"; exit 1; }
+# segundo brazo: runner SIN RASTREAR (git archive no lo trae), formato reconocido.
+REPO_W2="$(mktemp -d -p "$SCRATCH_ROOT")"
+git -C "$REPO_W2" init -q
+git -C "$REPO_W2" config user.email "red-test@example.com"
+git -C "$REPO_W2" config user.name "red-test"
+mkdir -p "$REPO_W2/app"
+: > "$REPO_W2/app/__init__.py"
+cp "$CTRL_W/app/calc.py" "$REPO_W2/app/calc.py"
+git -C "$REPO_W2" add -A
+git -C "$REPO_W2" commit -q -m "baseline: sin runner commiteado (fallo preexistente en a)"
+BASE_W2="$(git -C "$REPO_W2" rev-parse HEAD)"
+sed 's/print("KO -> " + nombre)/print("FAILED " + nombre + " - roto")/' "$CTRL_W/run_tests.py" > "$REPO_W2/run_tests.py"
+cp "$REPO_W/app/calc.py" "$REPO_W2/app/calc.py"
+git -C "$REPO_W2" cat-file -e "$BASE_W2:run_tests.py" 2>/dev/null \
+  && { echo "FAIL (w): precondición rota: run_tests.py no debía estar en el baseline del segundo brazo"; exit 1; }
+git -C "$REPO_W2" status --porcelain -uall | grep -qx '?? run_tests.py' \
+  || { echo "FAIL (w): precondición rota: run_tests.py debía figurar sin rastrear en el segundo brazo"; exit 1; }
+SCOPE_W2="$(new_scope app run_tests.py)"
+run_red "$REPO_W2" "$BASE_W2" "python3 run_tests.py" "$SCOPE_W2"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (w): segundo brazo, exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field suite_verde false
+assert_field scope_respetado true
+assert_field atribuible true
+echo "$RED_ERR" | grep -qE '^tests_fallidos: a b$' \
+  || { echo "FAIL (w): segundo brazo: tests_fallidos debía ser 'a b' (formato reconocido en la salida actual). stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "diag: comparación de fallos inconclusa — el brazo de control (baseline vía git archive) sale rojo (exit 2) sin ningún nodeid reconocido" \
+  || { echo "FAIL (w): segundo brazo: stderr no trae el diag de comparación inconclusa por el brazo de control. stderr: $RED_ERR"; exit 1; }
+echo "$RED_ERR" | grep -qF "hay fallos nuevos" \
+  && { echo "FAIL (w): segundo brazo: stderr afirma 'hay fallos nuevos' sin conjunto de la base contra qué comparar ('a' ya fallaba). stderr: $RED_ERR"; exit 1; }
+true
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos, stems genéricos de paquete (__init__) no cuentan como cobertura de baseline, atribuible:false solo con comparación de fallos concluyente — runner con formato no cubierto o control sin nodeids → atribuible:true)"
