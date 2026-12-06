@@ -230,6 +230,80 @@ _(sin nodos todavía)_
 - evidencia-refutacion: caso (y) de tests/test-red.sh: 23 chequeos RED contra red.sh de main -> GREEN; commits 806e502 (test) y c1c14f0 (fix), merge 1e2e99b
 - origen: higiene autoaplicacion 2026-12-06 (sesion de revision, aprobada por dani en el gate de la revision)
 - fecha: 2026-12-06
+### NODO hip-16
+- tipo: hipótesis
+- estado: vivo
+- texto: red.sh changed_paths() une 'git diff' contra el BASELINE con 'git status' contra HEAD: si el baseline de red se captura con 'stash create' (la técnica que el SKILL de do prescribe para el efecto #1 con el árbol sucio), todo archivo que ya estaba modificado en el baseline reaparece como tocado aunque sea idéntico a él — tests_intactos:false y scope_respetado:false falsos (dirección segura: falsa alarma, nunca deja pasar un cambio)
+- preregistro: lo refutaria: que changed_paths ya compare el estado del árbol contra el baseline y no contra HEAD, o que un caso de test-red.sh con baseline por stash create dé los 4 flags true
+- evidencia-refutacion: 
+- origen: anomalía e6 #1 de .graph/tasks/2026-09-13-e6-baseline-con-oraculo.md, resuelta (a) por dani el 2026-12-06; reproducida ese día contra red.sh de main 398258e en un repo de juguete: test modificado sin commit + baseline = git stash create + cambio solo en src/ -> tests_intactos:false, scope_respetado:false, diag 'tests tocados: tests/test_mod.py' (idéntico al baseline); brazo de control con el mismo test commiteado y baseline = HEAD -> los 4 flags true
+- fecha: 2026-12-06
+### NODO anom-1
+- tipo: anomalía
+- estado: sostenido
+- texto: e6 #1: tests_intactos:false con un archivo de test de más
+- preregistro: 
+- evidencia-refutacion: git diff --quiet 2373bc3 -- tests/test-red.sh pasa; causa: changed_paths() de red.sh mezcla diff vs baseline con status vs HEAD y el baseline era un stash create; reproducido el 2026-12-06 contra red.sh de main (ver hip-16): sigue latente, no corregido
+- origen: tarea e6-baseline-con-oraculo (2026-09-13), resuelta fuera de banda por dani el 2026-12-06: (a) error nuestro — la técnica de captura que prescribe el propio SKILL + red.sh; se corrige por el camino normal vía hip-16
+- fecha: 2026-12-06
+- esperado: tests_intactos:false explicado por UN solo archivo, tests/e6-retomar-lock.sh (preregistrado en el gate)
+- observado: diag: tests tocados: tests/e6-retomar-lock.sh tests/test-red.sh — test-red.sh idéntico al baseline de red 2373bc3
+- bifurcacion: a
+### NODO anom-2
+- tipo: anomalía
+- estado: sostenido
+- texto: e6 #2: suite_verde:false cuando el entregable es un test
+- preregistro: 
+- evidencia-refutacion: git show 2373bc3:tests/e6-retomar-lock.sh conserva el orden viejo (BASE_COMMIT en 46, commit en 66); el caso (r) falla ahí por diseño
+- origen: tarea e6-baseline-con-oraculo (2026-09-13), resuelta fuera de banda por dani el 2026-12-06: (b) la expectativa estaba mal — con un test como entregable, suite_verde mide la suite sin el cambio; conocimiento nuevo sobre red.sh, en la familia de hip-13
+- fecha: 2026-12-06
+- esperado: suite_verde:true (contrato de Fase 7)
+- observado: suite_verde:false con atribuible:false: red.sh restaura los tests tocados a su versión de baseline en la copia desechable y corre la suite SIN el fix del test que es el entregable
+- bifurcacion: b
+### NODO anom-3
+- tipo: anomalía
+- estado: sostenido
+- texto: e6 #3: red.sh escribió en el índice del worktree real
+- preregistro: 
+- evidencia-refutacion: blobs verificados por hash en el record; corregido por be7124e (red.sh ya no escribe en el gitdir del repo/worktree que verifica), ver int-1 --sostiene--> hip-4
+- origen: tarea e6-baseline-con-oraculo (2026-09-13), resuelta fuera de banda por dani el 2026-12-06: (a) error nuestro — bug de red.sh, ya corregido
+- fecha: 2026-12-06
+- esperado: red.sh es un verificador sin efectos sobre el repo bajo prueba (corre la suite en una copia desechable)
+- observado: tras la corrida, tests/test-red.sh pasó de unstaged a staged: el checkout de la copia desechable alcanzó el índice del worktree real vía el archivo .git puntero
+- bifurcacion: a
+### NODO anom-4
+- tipo: anomalía
+- estado: sostenido
+- texto: runner #1: tests_intactos:false cuando el pedido ES el orquestador de tests
+- preregistro: 
+- evidencia-refutacion: git diff --name-status eaaf4a25 -- tests/ lista solo M tests/run-scenarios.sh; ninguna iteración podía volver el flag true sin desobedecer el gate
+- origen: tarea runner-suite-real (2026-09-13), resuelta fuera de banda por dani el 2026-12-06: (b) la expectativa estaba mal — cuando el entregable es un test, tests_intactos:false es lo esperado (hip-13)
+- fecha: 2026-12-06
+- esperado: tests_intactos:true (contrato de Fase 7: los cuatro flags en true)
+- observado: tests_intactos:false, diag: tests tocados: tests/run-scenarios.sh — el único test tocado es el entregable aprobado en el gate
+- bifurcacion: b
+### NODO anom-5
+- tipo: anomalía
+- estado: sostenido
+- texto: runner #2: oraculo_independiente:false con el eje B ya en rojo
+- preregistro: 
+- evidencia-refutacion: el router ya había declarado rojo el eje B (fila del mapa débil, 0 tests): el flag mide el baseline y confirma lo que la tarea venía a crear
+- origen: tarea runner-suite-real (2026-09-13), resuelta fuera de banda por dani el 2026-12-06: (b) la expectativa estaba mal — con eje B en rojo, oraculo_independiente:false es el resultado esperado y redundante (hip-13)
+- fecha: 2026-12-06
+- esperado: oraculo_independiente:true (caso normal del contrato)
+- observado: oraculo_independiente:false, diag: área tocada sin cobertura de test en baseline (0 tests)
+- bifurcacion: b
+### NODO anom-6
+- tipo: anomalía
+- estado: sostenido
+- texto: fase6 #1: oraculo_independiente:true por coincidencia de stem
+- preregistro: 
+- evidencia-refutacion: file_stem de red.sh aplicado a mano a los tocados y a los tests de baseline (Diario it. 7 del record)
+- origen: tarea fase6-espejo-regla8 (2026-12-06), resuelta fuera de banda por dani el 2026-12-06: (a) error nuestro — la expectativa era correcta y el falso positivo es de la heurística de stem de red.sh; se corrige por el camino normal vía hip-14
+- fecha: 2026-12-06
+- esperado: oraculo_independiente:false (preregistrado en la Mini-spec: área sin cobertura en baseline + test nuevo del agente)
+- observado: oraculo_independiente:true: skills/do/references/exploracion.md comparte el stem exploracion con tests/test-exploracion.sh, que testea otra cosa
+- bifurcacion: a
 <!-- exploracion:nodos:end -->
 
 ## Aristas
@@ -248,6 +322,12 @@ _(sin nodos todavía)_
 - int-12 --sostiene--> hip-5
 - hip-15 --deriva-de--> hip-5
 - int-13 --sostiene--> hip-9
+- anom-1 --sostiene--> hip-16
+- anom-2 --sostiene--> hip-13
+- anom-3 --sostiene--> hip-4
+- anom-4 --sostiene--> hip-13
+- anom-5 --sostiene--> hip-13
+- anom-6 --sostiene--> hip-14
 <!-- exploracion:aristas:end -->
 
 ## Huecos

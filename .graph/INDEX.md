@@ -1,6 +1,5 @@
 # GRAPH · graph-plugin
 > Actualizado: 2026-12-06 · Estado: completo · Esquema: 5 · Idioma: es
-**Anomalías pendientes:** 6 — ver .graph/tasks/2026-09-13-e6-baseline-con-oraculo.md (3), .graph/tasks/2026-09-13-runner-suite-real.md (2) y .graph/tasks/2026-12-06-fase6-espejo-regla8.md (1)
 
 **Qué es:** Plugin de Claude Code que convierte un prompt corto en ejecución disciplinada por capas (mini-spec → contexto → preflight → tier S/M/L → gate → ejecución convergente → cierre), con conocimiento acumulativo por repo en `.graph/`.
 **Stack:** Sistema de plugins de Claude Code (SKILL.md + hooks + JSON), bash + awk propios (política: cero dependencias externas), markdown en español. Fixtures de prueba en Node (`node:test`) y Python (`pytest`).
