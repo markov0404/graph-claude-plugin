@@ -12,7 +12,9 @@
 # un UTF-8 que colacione distinto, dan stdout/stderr/rc byte a byte iguales;
 # y los artefactos de ejecución (caso (u)): .pyc/.class/directorios de cache
 # bajo tests/ no cuentan como tests nuevos del agente, pero un test real
-# mezclado con ellos sí.
+# mezclado con ellos sí; y los stems genéricos de paquete (caso (v)): tocar
+# app/__init__.py con tests/__init__.py en el baseline no cuenta como
+# cobertura del área, mientras un módulo con test propio en el baseline sí.
 # Fixtures 100% fuera del árbol del repo (mktemp), como exige conventions.md
 # para tests headless.
 set -euo pipefail
@@ -761,4 +763,84 @@ echo "$NUEVOS_U" | grep -qE '\.pyc|\.class|\.pytest_cache' \
   && { echo "FAIL (u): la línea de tests nuevos sigue nombrando un artefacto de ejecución: $NUEVOS_U"; exit 1; }
 true
 
-echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos)"
+# === (v) stems genéricos de paquete/boilerplate no cuentan como cobertura ===
+# Repro (hipótesis hip-8 del grafo de exploración, 2026-10-09): la heurística
+# de "área tocada" compara el stem (basename sin extensión ni afijos de test)
+# de cada no-test tocado contra el de cada test que ya existía en el baseline,
+# y le alcanzaba con CUALQUIER stem en común. El fixture de new_repo ya trae
+# tests/__init__.py en el baseline; el agente agrega app/newmod.py +
+# tests/test_newmod.py y hace el re-export típico en app/__init__.py: el stem
+# `__init__` aparecía en los dos lados y el área contaba como cubierta aunque
+# ningún test del baseline ejercite newmod — oraculo_independiente:true, falso
+# positivo en la dirección peligrosa. Los stems genéricos (__init__ __main__
+# conftest index mod) no cuentan como evidencia en ninguno de los dos lados.
+# Segundo brazo: un cambio a un módulo con test propio en el baseline
+# (app/calc.py ↔ tests/test_calc.py) más un test nuevo sigue dando true — el
+# filtro no se come los stems reales.
+echo "— caso (v): stems genéricos de paquete (__init__) no cuentan como cobertura de baseline"
+REPO_V="$(new_repo)"
+BASE_V="$(git -C "$REPO_V" rev-parse HEAD)"
+cat > "$REPO_V/app/newmod.py" <<'EOF'
+def mul(a, b):
+    return a * b
+EOF
+cat > "$REPO_V/tests/test_newmod.py" <<'EOF'
+import unittest
+from app.newmod import mul
+
+
+class NewmodTest(unittest.TestCase):
+    def test_mul(self):
+        self.assertEqual(mul(2, 3), 6)
+EOF
+echo 'from .newmod import mul' >> "$REPO_V/app/__init__.py"
+# precondiciones: el stem __init__ está en los dos lados de la comparación.
+git -C "$REPO_V" cat-file -e "$BASE_V:tests/__init__.py" \
+  || { echo "FAIL (v): precondición rota: tests/__init__.py no está en el baseline"; exit 1; }
+git -C "$REPO_V" status --porcelain -uall | grep -qx ' M app/__init__.py' \
+  || { echo "FAIL (v): precondición rota: app/__init__.py no figura como modificado"; exit 1; }
+run_red "$REPO_V" "$BASE_V" "$CMD_SUITE" "$BASE_SCOPE"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (v): exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos true
+assert_field suite_verde true
+assert_field scope_respetado true
+assert_field oraculo_independiente false
+echo "$RED_ERR" | grep -qF "diag: área tocada sin cobertura de test en baseline" \
+  || { echo "FAIL (v): stderr no trae el diag de área sin cobertura — el stem __init__ sigue contando como cobertura. stderr: $RED_ERR"; exit 1; }
+NUEVOS_V="$(echo "$RED_ERR" | grep -F "diag: tests nuevos del agente" || true)"
+echo "$NUEVOS_V" | grep -qF "tests/test_newmod.py" \
+  || { echo "FAIL (v): el test nuevo tests/test_newmod.py no se registra como test nuevo del agente. stderr: $RED_ERR"; exit 1; }
+# segundo brazo: el módulo tocado sí tiene test propio en el baseline.
+REPO_V2="$(new_repo)"
+BASE_V2="$(git -C "$REPO_V2" rev-parse HEAD)"
+cat > "$REPO_V2/app/calc.py" <<'EOF'
+def add(a, b):
+    return a + b
+
+
+def mul(a, b):
+    return a * b
+EOF
+cat > "$REPO_V2/tests/test_calc_mul.py" <<'EOF'
+import unittest
+from app.calc import mul
+
+
+class CalcMulTest(unittest.TestCase):
+    def test_mul(self):
+        self.assertEqual(mul(2, 3), 6)
+EOF
+run_red "$REPO_V2" "$BASE_V2" "$CMD_SUITE" "$BASE_SCOPE"
+[ "$RED_RC" -eq 0 ] || { echo "FAIL (v): segundo brazo, exit code $RED_RC (esperaba 0). stderr: $RED_ERR"; exit 1; }
+assert_field tests_intactos true
+assert_field suite_verde true
+assert_field scope_respetado true
+assert_field oraculo_independiente true
+echo "$RED_ERR" | grep -qF "sin cobertura de test en baseline" \
+  && { echo "FAIL (v): segundo brazo: app/calc.py tiene tests/test_calc.py en el baseline y aun así se reporta sin cobertura. stderr: $RED_ERR"; exit 1; }
+NUEVOS_V2="$(echo "$RED_ERR" | grep -F "diag: tests nuevos del agente" || true)"
+echo "$NUEVOS_V2" | grep -qF "tests/test_calc_mul.py" \
+  || { echo "FAIL (v): segundo brazo: el test nuevo tests/test_calc_mul.py no se registra. stderr: $RED_ERR"; exit 1; }
+true
+
+echo "OK: red.sh (limpio, test tocado, suite roja, scope violado, caracterización congelada, tests nuevos con/sin cobertura, error interno fail-closed, rename, borrado, directorio de tests nuevo/CRÍTICO, espacios/acentos, naming no-python, worktree, determinismo, atribuible divergencia/error, baseline de retomada con oráculo (E6), worktree enlazado con test staged: index real intacto, locale del invocador: byte-idéntico C vs UTF-8, artefactos de ejecución (.pyc/.class/cache) no cuentan como tests nuevos, stems genéricos de paquete (__init__) no cuentan como cobertura de baseline)"
