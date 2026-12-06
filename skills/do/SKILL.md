@@ -391,24 +391,31 @@ y citá evidencia real, nunca prevista:
   ya estaba resuelto y cerrar** — Estado: `convergió`, con nota explícita
   en Evidencia final ("ejemplo(s) aprobado(s) ya pasaba(n) antes de
   implementar: pedido ya resuelto"). **En modo no interactivo o
-  `--gate-aprobado` sin quien responda (r10 — corrección: detectar nunca
-  puede ser peor que no detectar, ver regla dura 8): NO bloquea ni cierra.**
-  Registrá la anomalía con `bifurcación: pendiente` y procedé
-  provisionalmente COMO (a) — sin reabrir el gate ni reformular el
-  ejemplo (eso sigue exigiendo el gate, regla dura 3) y SIN asumir (b) por
-  criterio propio: tratá el ejemplo como ya satisfecho (está GREEN, que es
-  la meta de Tier S/M) y seguí verificando con normalidad el resto de
-  ejemplos/anti-ejemplos/criterios pendientes — nunca cierres la tarea como
-  `convergió` solo por este ejemplo sin que el resto también converja. La
-  Fase 8 lista esta anomalía entre las `pendiente` del Resultado y en
-  `.graph/INDEX.md`; el humano decide fuera de banda si el pedido ya estaba
-  resuelto. En régimen `inexplorado`, además entra al grafo con el mismo
-  mecanismo descrito en `references/exploracion.md` (Tier M, paso 4).
+  `--gate-aprobado` sin quien responda: el bloqueo SE CONSERVA y la tarea
+  cierra** — es el bloqueo tardío de la excepción de la regla dura 5 (la
+  pregunta (a)/(b) no tiene respuesta firmada en el archivo), y la regla
+  dura 8 excluye este caso a propósito de su política de `pendiente` +
+  continuar, que vale SOLO para divergencias durante la EJECUCIÓN: acá la
+  divergencia dice que la premisa misma del gate era falsa (el ejemplo
+  aprobado no discrimina, o la tarea ya estaba hecha), y seguir sería
+  construir sobre un acuerdo vacío. Con la anomalía ya registrada en el
+  Diario con sus dos campos (qué se esperaba / qué se observó), cerrá por
+  Fase 8 con el Estado `cerrado por bloqueo (pre-aprobado)` y esa anomalía
+  como causa exacta del cierre — nunca `convergió` (eso sería asumir (b)
+  por criterio propio) ni `abortado por usuario` —; las inversas de los
+  efectos `activo` se ejecutan en orden LIFO, como manda esa excepción. El
+  humano decide fuera de banda entre (a) —relanzar el pedido con la
+  mini-spec corregida en un gate nuevo— y (b) —darlo por resuelto—. En
+  régimen `inexplorado`, además entra al grafo con el registro descrito en
+  `references/exploracion.md` (Tier M, paso 4) — solo el registro: el
+  "continuar" de ese paso no aplica a este caso, que cierra igual.
 - Cada **anti-ejemplo** debe PASAR (GREEN) contra el estado vigente. Si
   alguno falla, la Fase 1 malinterpretó el comportamiento actual del área —
   misma anomalía de la regla dura 8 (GREEN esperado, FALLA observada): mismo
-  tratamiento que arriba (bloqueo humano-dependiente en modo interactivo;
-  `pendiente` + continuar en no interactivo/`--gate-aprobado` — nunca se
+  tratamiento y mismo bloqueo que arriba (bloqueo humano-dependiente en modo
+  interactivo; en no interactivo/`--gate-aprobado` sin quien responda, el
+  mismo cierre `cerrado por bloqueo (pre-aprobado)` por la excepción de la
+  regla dura 5, con la anomalía registrada antes de cerrar — nunca se
   "corrige" el anti-ejemplo en silencio para que pase).
 
 **Preregistro (solo régimen `inexplorado` — EXIGIDO, no sugerido)**: ver
