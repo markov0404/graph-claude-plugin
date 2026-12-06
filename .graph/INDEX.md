@@ -11,7 +11,7 @@
 2. `skills/init/SKILL.md` — setup/refresh por repo: escaneo solo-lectura, comandos verificados, generación de `.graph/`
 3. `skills/do/references/workflow-templates.md` — 3 plantillas de Workflow tier L con tabla lente→modelo
 4. `tests/run-scenarios.sh` — suite automatizada E1-E8 (init+constitution, gate/no-mutación, --quick, convergencia, bloqueo, retomar+lock, presupuesto, escalación) precedida por los tests gratis
-5. `tools/symbol-map.sh` — tooling propio bash+awk: símbolos por archivo, endurecido contra strings (test propio con caso adversarial)
+5. `tools/symbol-map.sh` — tooling propio bash+awk: símbolos por archivo, endurecido contra strings, poda como oraculo-map y declara lo ilegible (test propio con casos adversarial, poda y permisos)
 **Convenciones esenciales:**
 - Español en todo lo visible; bash con `set -euo pipefail` y mensajes `FAIL`/`OK`; commits `tipo: descripción` + trailer `GRAPH-Task: <slug>` en tareas
 - Verificación con método explícito y evidencia real; sin contadores de intentos; constitution (C1-C8) precede a los anti-criterios por tarea
