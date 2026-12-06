@@ -10,7 +10,7 @@
   - consecuencia=baja — tooling propio sin efectos externos ni datos; el daño posible (evidencia de la red no reproducible) lo cubre `tests/test-red.sh`; inversa = `git restore`; sin `**En curso:**` ajeno; sin sección de alta consecuencia en INDEX; C2 satisfecha.
   - régimen=conocido — conocido (default, sin declaración).
 - Tier: M elegido — un solo frente (`tools/red.sh` + su test) con cadena serial test RED → fix → GREEN → `red.sh`.
-- Aprobación: aprobado por archivo `/home/dani/GRAPH/wt-red-locale/.gate.md` (pedido coincide carácter a carácter tras recortar bordes, 1522 bytes; `apruebo: sí`; sin `tier:`/`budget:`/`explorar:`; preflight sin preguntas).
+- Aprobación: aprobado por archivo `<ruta-al-repo>/wt-red-locale/.gate.md` (pedido coincide carácter a carácter tras recortar bordes, 1522 bytes; `apruebo: sí`; sin `tier:`/`budget:`/`explorar:`; preflight sin preguntas).
 - Decisiones tomadas con criterio propio (modo no interactivo), visibles en el gate: (1) el segundo locale del caso (t) se elige entre los UTF-8 de `locale -a` que ORDENEN el trío `Zeta.txt alfa.txt ñu.txt` distinto que C (`C.utf8` colaciona por codepoint igual que C y no discrimina: el caso pasaría en vacío sin el fix); sin ninguno, el caso se SALTA con mensaje claro, nunca pasa en vacío; (2) `export LC_ALL=C` global justo tras `set -euo pipefail` (no `LC_ALL=C` por comando): el cmd-suite lo hereda en los dos brazos (actual y control), que es la única forma de que `tests_fallidos:` y los mensajes gettext de git/cp a stderr tampoco dependan del invocador; solo `LC_ALL`, sin `PYTHONUTF8`/`PYTHONIOENCODING` (red.sh no corre python propio; python ≥3.7 activa el modo UTF-8 solo bajo locale C).
 
 ## Intención capturada

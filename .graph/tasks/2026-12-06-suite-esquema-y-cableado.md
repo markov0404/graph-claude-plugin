@@ -17,7 +17,7 @@
   - consecuencia=baja — solo tests y docs del propio plugin; sin efectos externos ni irreversibles; `INDEX.md` sin `**En curso:**` ajeno; `run-scenarios.sh` no se ejecuta.
   - régimen=conocido — conocido (default, sin declaración: ni `--explorar`, ni `explorar:` en `.gate.md`, ni declaración en el pedido).
 - Tier: M elegido — un solo frente (suite de tests + sus docs) con cadena serial: ejemplos RED → orquestador → docs que el propio test asserta (A9).
-- Aprobación: aprobado por archivo `/home/dani/GRAPH/wt-suite-esquema-y-cableado/.gate.md` (pedido idéntico carácter a carácter tras el recorte de extremos — `cmp` sin diferencias —, `apruebo: sí`, sin preguntas de "Necesito de ti" pendientes).
+- Aprobación: aprobado por archivo `<ruta-al-repo>/wt-suite-esquema-y-cableado/.gate.md` (pedido idéntico carácter a carácter tras el recorte de extremos — `cmp` sin diferencias —, `apruebo: sí`, sin preguntas de "Necesito de ti" pendientes).
 - Decisiones con criterio (visibles, no preguntas — el preflight no dejó Huecos):
   1. **README en inglés**: el README se tradujo a propósito para lector externo (commit 5523a66 «README para lector externo, en ingles»); la sección Tests se edita en su idioma para no dejar el archivo mezclado. Todo lo demás (scripts, mensajes, `.graph/`, commits) en español.
   2. **Orden de fixtures**: el bucle de tests va ANTES de `make-fixtures.sh` — `tests/test-symbol-map.sh` regenera los fixtures y deja sin commitear `src/weird.js` (fixture-js) y `app/legacy/`, `app/weird.py` (fixture-py) (observado: `git status --porcelain` en un `GRAPH_FIXTURES_DIR` privado), así que hoy E1-E8 corren sobre fixtures ensuciados; regenerarlos después del bucle los deja limpios. Asertado por A7.

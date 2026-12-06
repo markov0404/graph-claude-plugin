@@ -10,7 +10,7 @@
   - consecuencia=baja — tooling propio sin efectos externos ni datos; el daño posible (veredictos erróneos de la red) lo cubre `tests/test-red.sh`; inversa = `git restore`; sin `**En curso:**` ajeno; C2 satisfecha.
   - régimen=conocido — conocido (default, sin declaración).
 - Tier: M elegido — un solo frente (`tools/red.sh` + su test) con cadena serial test RED → fix → GREEN → `red.sh`.
-- Aprobación: aprobado por archivo `/home/dani/GRAPH/wt-red-index-leak/.gate.md` (pedido coincide carácter a carácter tras recortar bordes; `apruebo: sí`; sin `tier:`/`budget:`/`explorar:`; preflight sin preguntas).
+- Aprobación: aprobado por archivo `<ruta-al-repo>/wt-red-index-leak/.gate.md` (pedido coincide carácter a carácter tras recortar bordes; `apruebo: sí`; sin `tier:`/`budget:`/`explorar:`; preflight sin preguntas).
 - Decisiones tomadas con criterio propio (modo no interactivo), visibles en el gate: (1) en el caso worktree la copia desechable pierde el archivo puntero `.git`, así nada que corra dentro de ella (ni `red.sh` ni el cmd-suite) alcanza el gitdir compartido — consistente con el brazo de control, que ya corre sin `.git` (`git archive | tar`); (2) si la restauración de un test al baseline falla, `fail_closed` con diag en vez del `|| true` previo (la red no puede afirmar `suite_verde` sobre tests sin restaurar).
 
 ## Intención capturada
