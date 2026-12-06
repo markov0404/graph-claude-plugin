@@ -1,5 +1,5 @@
 # Mapa de oráculo · graph-plugin
-> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: red-pyc
+> Esquema-oraculo: 1 · Generado: /graph:init 2026-09-08 · Última tarea: suite-esquema-y-cableado
 
 | área / comportamiento | checks | fuerza | vigencia | origen |
 |---|---|---|---|---|
@@ -9,7 +9,8 @@
 | escenario end-to-end e7 del pipeline | tests/e7-presupuesto.sh (1 tests) | débil | 17d9e51 | init 2026-09-08 |
 | escenario end-to-end e8 del pipeline | tests/e8-escalacion.sh (1 tests) | débil | dbb6465 | init 2026-09-08 |
 | generador de fixtures desechables | tests/make-fixtures.sh (1 tests) | fuerte | 1adb2c1 | init 2026-09-08 |
-| orquestador de la suite de escenarios | tests/run-scenarios.sh (0 tests), tests/test-run-scenarios.sh (0 tests) | débil | 83ada90,8b6ff23 | tarea runner-suite-real |
+| orquestador de la suite de escenarios: TODOS los `tests/test-*.sh` por glob antes del primer claude (ninguno fuera, ninguno por nombre, todos ejecutables), fixtures regenerados después, lista de E1 = los `.graph/<x>.md` que nombra `skills/init/SKILL.md`, e8 tolerando rc=2 | tests/run-scenarios.sh (0 tests), tests/test-run-scenarios.sh (0 tests) | débil | a5bcda2,c43c613 | tarea suite-esquema-y-cableado |
+| número de esquema de `.graph/` igual en sus cuatro fuentes (línea vigente de `skills/init/SKILL.md` y `skills/do/SKILL.md`, plantilla de INDEX en init, `.graph/INDEX.md`), con discrepancia/ausencia/duplicado plantados en copias fuera del árbol detectados | tests/test-esquema.sh (0 tests) | débil | f1bf9a8 | tarea suite-esquema-y-cableado |
 | tests/scenarios.md | tests/scenarios.md (0 tests) | débil | 5752a86 | init 2026-09-08 |
 | exploracion.sh: grafo de exploración | tests/test-exploracion.sh (0 tests) | débil | 93e073a | init 2026-09-08 |
 | hook SessionStart: inyección de INDEX | tests/test-hook.sh (0 tests) | débil | 427c53f | init 2026-09-08 |
@@ -28,3 +29,4 @@
 - que `tools/red.sh` no escriba en el gitdir del dir verificado con CUALQUIER cmd-suite: el caso (s) de `tests/test-red.sh` lo mide para su suite (sha256 de todo el gitdir antes/después) y el `.git` puntero se elimina de la copia desechable; la propiedad general se verificó por inspección del diff, no con una suite que ejecute git dentro de la copia (tarea red-index-leak)
 - que el caso (t) de `tests/test-red.sh` se SALTE con mensaje claro en una máquina sin locale UTF-8 que colacione distinto que C: esa rama solo se verificó por lectura (esta máquina tiene `en_US.utf8`); y que `tests_fallidos:` y los mensajes gettext de git/cp sean locale-independientes con una suite ROJA: lo cubre el `export LC_ALL=C` global por construcción, sin caso que lo mida (tarea red-locale)
 - que los artefactos de ejecución sigan contando como archivos tocados para `scope_respetado` (un scope que no cubra `tests/__pycache__/` los reporta `fuera de scope`, igual que siempre pasó con `app/__pycache__/`) y que `dist/`/`build/` NO se poden como artefacto (un directorio de tests puede llamarse así): ambos límites declarados en el header de `tools/red.sh`, verificados ad-hoc en un brazo (scope `app/newmod.py` → `scope_respetado:false` listando los tres `.pyc`), sin caso en `tests/test-red.sh` que los mida; tampoco hay caso que plante una por una las ramas `.mypy_cache`/`.ruff_cache`/`.tox`/`.venv`/`venv`/`node_modules` ni `.pyo`/`.so`/`.o`/`.jar`/`.wasm` — cubiertas por construcción del patrón (tarea red-pyc)
+- que el bucle por glob corra de verdad los `tests/test-*.sh` DENTRO de `run-scenarios.sh` y que E1 encuentre los 9 archivos tras un `/graph:init` real: `tests/test-run-scenarios.sh` lo verifica ESTÁTICAMENTE (A2/A6/A7/A8, más una simulación en copia de un `tests/test-zzz-nuevo.sh` agregado sin editar el orquestador), sin ejecutar la suite (cuesta tokens); y A8 deriva el conjunto de init de una convención de prosa — rutas `` `.graph/<x>.md` `` entre backticks en `skills/init/SKILL.md` —: si init llegara a nombrar así un archivo que NO genera, A8 fallaría y pediría revisión humana (tarea suite-esquema-y-cableado)
